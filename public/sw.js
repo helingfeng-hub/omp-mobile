@@ -1,8 +1,8 @@
-const CACHE = "omp-mobile-v2.0.0-3";
+const CACHE = "omp-mobile-v2.0.0-16";
 const ASSETS = [
   "/",
-  "/app.js?v=2.0.0.2",
-  "/styles.css?v=2.0.0.2",
+  "/app.js?v=2.0.0.7",
+  "/styles.css?v=2.0.0.6",
   "/manifest.webmanifest",
   "/icons/icon.svg",
   "/icons/omp.svg",

@@ -75,6 +75,7 @@ PY
   "$ROOT/android/src/dev/omp/mobile/SplashWebViewClient.java" \
   "$ROOT/android/src/dev/omp/mobile/UpdateChecker.java" \
   "$ROOT/android/src/dev/omp/mobile/ConnectionService.java" \
+  "$ROOT/android/src/dev/omp/mobile/BridgeTls.java" \
   "$ROOT/android/build/gen/dev/omp/mobile/R.java" \
   "$ROOT/android/build/genlocal/dev/omp/mobile/LocalConfig.java"
 

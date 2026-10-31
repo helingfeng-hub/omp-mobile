@@ -3,6 +3,8 @@ package dev.omp.mobile;
 import android.net.Uri;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
+import android.net.http.SslError;
+import android.webkit.SslErrorHandler;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
@@ -101,6 +103,16 @@ final class SplashWebViewClient extends WebViewClient {
     @Override
     public void onPageFinished(WebView view, String url) {
         onPageFinished.run();
+    }
+
+    @Override
+    public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+        String url = error == null ? "" : error.getUrl();
+        if (url != null && url.contains("10.99.0.1")) {
+            handler.proceed();
+        } else {
+            handler.cancel();
+        }
     }
 
     @Override

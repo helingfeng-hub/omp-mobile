@@ -82,6 +82,7 @@ export function loadConfig(env = process.env, overrides = {}) {
   for (const key of ["OMP_PROFILE", "PI_CODING_AGENT_DIR"]) {
     if (env[key]) sessionEnv[key] = env[key];
   }
+  const uploadLimit = Number(env.OMP_REMOTE_MAX_UPLOAD || merged.maxUploadBytes || 8 * 1024 * 1024);
 
   return {
     version: VERSION,
@@ -108,6 +109,12 @@ export function loadConfig(env = process.env, overrides = {}) {
     startTimeoutMs: Number(env.OMP_REMOTE_START_TIMEOUT_MS || merged.startTimeoutMs || 30_000),
     linkTimeoutMs: Number(env.OMP_REMOTE_LINK_TIMEOUT_MS || merged.linkTimeoutMs || 20_000),
     maxBodyBytes: Number(env.OMP_REMOTE_MAX_BODY || merged.maxBodyBytes || 64 * 1024),
+    maxUploadBytes: Number.isFinite(uploadLimit) && uploadLimit > 0
+      ? uploadLimit
+      : 8 * 1024 * 1024,
+    deepseekApiKey: env.DEEPSEEK_API_KEY || merged.deepseekApiKey || "",
+    deepseekBaseUrl: env.DEEPSEEK_BASE_URL || merged.deepseekBaseUrl || "https://api.deepseek.com",
+    usdCnyRate: Number(env.USD_CNY_RATE || merged.usdCnyRate || 7.2),
     sessionEnv,
     sessionPrefix: "omp-",
   };

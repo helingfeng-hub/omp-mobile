@@ -56,7 +56,7 @@ omp mobile 是 omp 的远程控制面板：电脑上跑一个 bridge，手机经
 | omp | 已安装并完成模型登录（`omp --version`） |
 | tmux | 用于托管会话，`tmux -V` |
 | 模型账号 | 你自己的 provider API key 或 OAuth；费用由各自账号承担 |
-| 网络 | 电脑和手机通过 WireGuard 组网，手机能访问电脑的 `10.99.0.1` |
+| 网络 | Linux 用 WireGuard；Windows 用 Tailscale，手机和电脑在同一 tailnet |
 | 手机 | Android 8+；或支持 PWA 的浏览器（iOS 未验证） |
 
 ## 15 分钟上手
@@ -215,11 +215,15 @@ cat ~/.config/omp-remote/token
 
 ### 电脑休眠 / 关机
 
-无法远程冷启动，WireGuard 不能唤醒。需要常开、Wake-on-LAN 或智能插座。
+无法远程冷启动，Tailscale 也不能唤醒。需要常开、Wake-on-LAN 或智能插座。
 
 ### Windows / WSL2
 
-omp 和 tmux 跑在 WSL2，bridge 跑在 Windows 原生 Node，通过 `wsl.exe` 操作；WireGuard 也装在 Windows 上，避免 WSL 网络转发。
+Windows 部署用 Tailscale Serve，不使用上面的 WireGuard 步骤。
+
+omp 和 tmux 跑在 WSL2，bridge 跑在 Windows 原生 Node，通过 `wsl.exe` 操作；Tailscale 也装在 Windows 上，避免 WSL 网络转发。
+
+推荐使用 [windows/README.md](windows/README.md) 里的安装脚本。它会写入 WSL 路径、生成 token，并注册“登录时”任务。手动启动：
 
 ```bat
 set OMP_REMOTE_ADAPTER=wsl
@@ -228,11 +232,28 @@ set OMP_REMOTE_ROOTS=/home/youruser/projects
 node src\index.js
 ```
 
+首次启动会自动探测 WSL 的 `$HOME`、`omp` 路径和会话目录。显式配置优先，不会被覆盖。手动配置会话目录时必须用：
+
+```text
+\\wsl$\Ubuntu\home\youruser\.omp\agent\sessions
+```
+
+不要用 `\\wsl.localhost`，WSL 的 `wslpath` 不接受它。
+
+发布到 tailnet：
+
+```bash
+tailscale serve --bg 8787
+tailscale serve status
+```
+
+手机访问 `https://<host>.<tailnet>.ts.net/`。不要用 `tailscale funnel`。
+
 用“登录时”的 Task Scheduler 任务运行，**不要**用 SYSTEM 账户（拿不到 WSL 用户和 omp 凭据）。`node-pty` 需要可用的 ConPTY；装不上时 bridge 仍可聊天。
 
 ### 想换端口 / 管多台电脑
 
-改 `OMP_REMOTE_PORT` 并同步改 WireGuard 反向代理的目标端口。APK 只记一个地址，长按页面可切换；多台电脑建议分别用 PWA 图标。
+改 `OMP_REMOTE_PORT` 并同步改 Tailscale Serve 的目标端口。APK 只记一个地址，长按页面可切换；多台电脑建议分别用 PWA 图标。
 
 ## 进阶
 
@@ -258,6 +279,8 @@ node src\index.js
 | `OMP_REMOTE_MAX_UPLOAD` | `8388608` | 单张图片上传上限，单位字节 |
 | `OMP_REMOTE_SESSION_DIR` | `~/.omp/agent/sessions` | 读取 omp 会话标题，用于手机端显示和活跃会话判断 |
 | `OMP_PROFILE` | 空 | 传给 omp 的 profile；用于隔离会话/凭据 |
+
+Windows/WSL 下首次启动会自动探测 WSL 的 `$HOME`、`omp` 和会话目录，显式配置优先。会话目录必须用 `\\wsl$\<distro>\home\<user>\.omp\agent\sessions`，不要用 `\\wsl.localhost`。
 
 ### 常驻运行（systemd user）
 
@@ -332,6 +355,7 @@ src/            bridge（Node ESM）
 public/         PWA 控制台 + xterm 资源
 android/        Android WebView 壳
 scripts/        本地 relay、smoke、Android 构建
+windows/        Windows 安装、Tailscale 与登录任务脚本
 test/           node:test
 deploy/         systemd 示例
 ```

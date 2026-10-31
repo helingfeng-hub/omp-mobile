@@ -82,3 +82,45 @@ test("WSL prompt converts an image path before pasting", async () => {
   assert.match(value, /看看这个/);
   assert.match(value, /@\/mnt\/c\/state\/pic\.png/);
 });
+
+test("WSL adapter checks whether a tmux session exists", async () => {
+  const adapter = fakeAdapter();
+  adapter.runWsl = async (args) => {
+    adapter.calls.push(args);
+    return { code: args.includes("has-session") ? 0 : 1, stdout: "", stderr: "" };
+  };
+  assert.equal(await adapter.hasSession("omp-test"), true);
+  assert.deepEqual(adapter.calls[0].slice(0, 4), ["tmux", "has-session", "-t", "omp-test"]);
+
+  adapter.runWsl = async (args) => {
+    adapter.calls.push(args);
+    return { code: 1, stdout: "", stderr: "can't find session" };
+  };
+  assert.equal(await adapter.hasSession("omp-missing"), false);
+});
+
+test("WSL adapter detects Windows defaults from the distro", async () => {
+  const adapter = fakeAdapter();
+  adapter.config.platform = "win32";
+  adapter.runWsl = async (args) => {
+    adapter.calls.push(args);
+    return {
+      code: 0,
+      stdout: "/home/me\n/home/me/projects\n/home/me/.local/bin/omp\n",
+      stderr: "",
+    };
+  };
+  assert.deepEqual(await adapter.detectDefaults(), {
+    home: "/home/me",
+    root: "/home/me/projects",
+    omp: "/home/me/.local/bin/omp",
+  });
+  assert.equal(adapter.calls[0][0], "sh");
+});
+
+test("WSL adapter skips default detection outside Windows", async () => {
+  const adapter = fakeAdapter();
+  adapter.config.platform = "linux";
+  assert.equal(await adapter.detectDefaults(), null);
+  assert.equal(adapter.calls.length, 0);
+});

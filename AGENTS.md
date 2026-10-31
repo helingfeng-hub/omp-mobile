@@ -21,6 +21,7 @@ omp mobile：把电脑里的 omp 搬到手机上。bridge 在本机运行，手�
 | `src/` | bridge 服务端（Node ESM） |
 | `public/` | PWA 控制台与 xterm 资源 |
 | `android/` | WebView 壳与 APK 更新检查 |
+| `windows/` | Windows 安装、Tailscale 与登录任务脚本 |
 | `scripts/` | 本地 relay、冒烟脚本、APK 构建 |
 | `test/` | `node:test` 单元与 API 测试 |
 | `deploy/` | systemd user 服务样例 |

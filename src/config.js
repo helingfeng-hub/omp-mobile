@@ -77,6 +77,9 @@ export function loadConfig(env = process.env, overrides = {}) {
     rootValues.length > 0 ? rootValues : [fallbackRoot],
     adapterKind === "wsl" ? path.posix : path,
   );
+  const rootsExplicit = rootValues.length > 0;
+  const ompBinExplicit = Boolean(env.OMP_REMOTE_OMP || merged.ompBin);
+  const sessionDirExplicit = Boolean(env.OMP_REMOTE_SESSION_DIR || merged.sessionDir);
 
   const sessionEnv = {};
   for (const key of ["OMP_PROFILE", "PI_CODING_AGENT_DIR"]) {
@@ -98,6 +101,9 @@ export function loadConfig(env = process.env, overrides = {}) {
     platform,
     adapterKind,
     roots,
+    rootsExplicit,
+    ompBinExplicit,
+    sessionDirExplicit,
     ompBin: env.OMP_REMOTE_OMP || merged.ompBin || "omp",
     tmuxBin: env.OMP_REMOTE_TMUX || merged.tmuxBin || "tmux",
     wslBin: env.OMP_REMOTE_WSL || merged.wslBin || "wsl.exe",

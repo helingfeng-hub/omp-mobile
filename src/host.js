@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { AppError, isWithinRoots, shellQuote } from "./util.js";
+import { applyWslDefaults } from "./wsl-defaults.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -376,6 +377,25 @@ class WslAdapter extends BaseAdapter {
     };
   }
 
+  async detectDefaults() {
+    if (this.config.platform !== "win32") return null;
+    const script = [
+      'printf "%s\\n" "$HOME"',
+      'if [ -d "$HOME/projects" ]; then printf "%s\\n" "$HOME/projects"; else printf "%s\\n" "$HOME"; fi',
+      'if command -v omp >/dev/null 2>&1; then command -v omp; elif [ -x "$HOME/.local/bin/omp" ]; then printf "%s\\n" "$HOME/.local/bin/omp"; fi',
+    ].join("; ");
+    const result = await this.runWsl(["sh", "-c", script], { timeout: 15_000 });
+    if (result.code !== 0) return null;
+    const lines = String(result.stdout).trim().split(/\r?\n/);
+    const home = lines[0]?.trim() || "";
+    if (!home.startsWith("/")) return null;
+    return {
+      home: path.posix.resolve(home),
+      root: path.posix.resolve(lines[1]?.trim() || home),
+      omp: lines[2]?.trim() || "",
+    };
+  }
+
   async runOmp(args, options = {}) {
     const env = [];
     for (const [key, value] of Object.entries(this.config.sessionEnv)) {
@@ -401,6 +421,14 @@ class WslAdapter extends BaseAdapter {
       throw new AppError(`tmux list-sessions failed in WSL: ${text.trim() || result.code}`, 500, "tmux_failed");
     }
     return parseTmuxSessions(result.stdout, this.config.sessionPrefix);
+  }
+
+  async hasSession(name) {
+    const result = await this.runWsl(
+      [this.config.tmuxBin, "has-session", "-t", name],
+      { timeout: 10_000 },
+    );
+    return result.code === 0;
   }
 
   async startSession({ name, cwd, overlayPath, resume }) {
@@ -548,6 +576,15 @@ class WslAdapter extends BaseAdapter {
 
 export async function createAdapter(config) {
   const adapter = config.adapterKind === "wsl" ? new WslAdapter(config) : new LinuxAdapter(config);
+  const needsDefaults = !config.rootsExplicit || !config.ompBinExplicit || !config.sessionDirExplicit;
+  if (config.adapterKind === "wsl" && needsDefaults) {
+    try {
+      const defaults = await adapter.detectDefaults();
+      if (defaults) applyWslDefaults(config, defaults);
+    } catch {
+      // Keep explicit/default settings when WSL is not reachable.
+    }
+  }
   // node-pty is loaded lazily so the bridge can still serve the control panel
   // when the native terminal module is unavailable.
   if (config.terminalEnabled) {

@@ -1,7 +1,6 @@
 # omp mobile
 
-[![release](https://img.shields.io/github/v/release/helingfeng-hub/omp-mobile?sort=semver)](https://github.com/helingfeng-hub/omp-mobile/releases)
-[![license](https://img.shields.io/github/license/helingfeng-hub/omp-mobile)](LICENSE)
+[![license](https://img.shields.io/badge/license-MIT-4b5563)](LICENSE)
 [![platform](https://img.shields.io/badge/computer-Linux%20%C2%B7%20WSL2-4b5563)](#你需要什么)
 
 **把电脑里的 [omp](https://github.com/can1357/oh-my-pi) 搬到手机上。**
@@ -81,7 +80,7 @@ omp login          # 选择 provider；也可以直接运行 omp 走首次引导
 
 ```bash
 mkdir -p ~/projects
-git clone https://github.com/helingfeng-hub/omp-mobile.git
+git clone https://jihulab.com/helingfenghub/omp-mobile.git
 cd omp-mobile
 npm install
 OMP_REMOTE_ROOTS="$HOME/projects" npm start
@@ -310,7 +309,7 @@ OMP_MOBILE_UPDATE_NOTES="修复..." \
 ./scripts/build-android.sh
 ```
 
-只有设置 `OMP_MOBILE_URL` 时才会生成 `public/update.json` 和 `public/omp-mobile-latest.apk`。App 发现新版本后不再自行下载安装，而是用浏览器打开 `update.json` 里的 APK 链接，由系统浏览器和安装器完成更新。公开 Release 的 APK 不依赖它们，更新方式见 Release 页。
+只有设置 `OMP_MOBILE_URL` 时才会生成 `public/update.json` 和 `public/omp-mobile-latest.apk`。App 发现新版本后不再自行下载安装，而是用浏览器打开 `update.json` 里的 APK 链接，由系统浏览器和安装器完成更新。通用 APK 直接从仓库的 `public/` 目录下载，不依赖这两个文件。
 
 签名 key 默认在 `~/.config/omp-mobile/android.keystore`。升级必须用同一把 key，否则要先卸载旧版。
 

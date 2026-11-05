@@ -255,7 +255,13 @@ node src\index.js
 | `OMP_REMOTE_START_TIMEOUT_MS` | `30000` | 等待 Collab host 的超时 |
 | `OMP_REMOTE_MAX_UPLOAD` | `8388608` | 单张图片上传上限，单位字节 |
 | `OMP_REMOTE_SESSION_DIR` | `~/.omp/agent/sessions` | 读取 omp 会话标题，用于手机端显示和活跃会话判断 |
+| `OMP_REMOTE_MAX_BODY` | `65536` | `/api/*` 请求体上限，单位字节 |
+| `OMP_REMOTE_LINK_TIMEOUT_MS` | `20000` | 取 Collab 链接的超时 |
+| `DEEPSEEK_API_KEY` | 空 | DeepSeek 余额查询的 key；空则不查余额，只显示用量 |
+| `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | DeepSeek API 地址 |
+| `USD_CNY_RATE` | `7.2` | 用量金额换算人民币的汇率 |
 | `OMP_PROFILE` | 空 | 传给 omp 的 profile；用于隔离会话/凭据 |
+| `PI_CODING_AGENT_DIR` | 空 | 传给 omp 的会话目录变量 |
 
 ### 常驻运行（systemd user）
 
@@ -275,13 +281,19 @@ loginctl enable-linger "$USER"      # 注销后继续运行
 | 方法 | 路径 | 作用 |
 | --- | --- | --- |
 | GET | `/api/health` | bridge/omp/tmux 状态 |
-| GET | `/api/state` | 会话、host、roots、health |
+| GET | `/api/state?refresh=1` | 会话、host、roots、health；`refresh=1` 强制重新读取会话列表，跳过 1 秒缓存 |
 | GET | `/api/live?session=` | 当前 omp 会话文件的最新消息、工具进度和上下文；ws 会话附带 `inUse`、`ended` |
+| GET | `/api/monitor?session=` | 会话的忙碌状态、是否需要输入、最后一条消息与最后一条 assistant 消息 |
+| GET | `/api/deepseek?refresh=1` | DeepSeek 余额与当日用量；`refresh=1` 跳过 60 秒缓存 |
 | POST | `/api/sessions` | `{cwd}` 新建 tmux + omp；`{resume}` 恢复工作站会话；运行中返回 409 `session_in_use` |
 | DELETE | `/api/sessions/:name` | 停止会话 |
+| POST | `/api/sessions/:name/stop` | 停止会话，与 DELETE 等价，供只支持 POST 的客户端使用 |
 | GET | `/api/sessions/:name/link?access=control\|view` | 取 Collab 链接 |
+| GET | `/api/sessions/:name/status` | 会话当前的模型与上下文占用 |
 | POST | `/api/sessions/:name/image` | 原始图片字节，`Content-Type` 为 `image/jpeg`、`image/png` 或 `image/webp`，返回保存路径 |
 | POST | `/api/sessions/:name/prompt` | `{text, image?}`，把提示词和可选图片注入该 tmux 会话 |
+| POST | `/api/sessions/:name/ask` | `{toolCallId, answers}`，回答会话里等待处理的 ask 弹窗，`answers` 为 `[{id, selected, custom}]` |
+| POST | `/api/sessions/:name/ask/cancel` | `{toolCallId}`，取消等待处理的 ask 弹窗 |
 | GET | `/api/sessions/:name/output?lines=100` | tmux 最近输出 |
 | POST | `/api/terminal/ticket` | `{session?}` 或 `{cwd?}`，一次性终端 ticket |
 | WS | `/ws/terminal?ticket=...` | PTY 输出（binary）和输入（JSON） |

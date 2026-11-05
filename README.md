@@ -296,7 +296,7 @@ loginctl enable-linger "$USER"      # 注销后继续运行
 
 ```bash
 ANDROID_HOME=/path/to/android-sdk \
-VERSION="2.0.0" VERSION_NAME="2.0.0" VERSION_CODE=23 \
+VERSION="3.0.0" VERSION_NAME="3.0.0" VERSION_CODE=33 \
 ./scripts/build-android.sh
 ```
 

@@ -1,12 +1,4 @@
----
-name: Feature
-about: 新增或有意改变可观察行为
-title: '[FEAT] '
-labels: [enhancement]
-assignees: ''
----
-
-<!-- 标题以 [FEAT] 开头（已预填），AI 生成的标题在最前面加 [AI Generated]。写一句中文结果句。 -->
+<!-- 标题以 [FEAT] 开头，AI 生成的标题在最前面加 [AI Generated]。写一句中文结果句。 -->
 <!-- 正文按 CONTRIBUTING.md 的正文写作约定写，完整叙述，细节不收折叠区，逐段回答下面的问题。 -->
 
 现状是什么（今天的行为，谁受影响）：

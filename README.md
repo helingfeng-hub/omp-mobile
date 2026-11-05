@@ -58,7 +58,7 @@ omp mobile 是 omp 的远程控制面板：电脑上跑一个 bridge，手机经
 | tmux | 用于托管会话，`tmux -V` |
 | 模型账号 | 你自己的 provider API key 或 OAuth；费用由各自账号承担 |
 | 网络 | 一台带域名的云服务器，手机通过 HTTPS 连接；云端 Nginx 和 frp 见 [docs/cloud-connection.md](docs/cloud-connection.md) |
-| 手机 | Android 8+；或支持 PWA 的浏览器（iOS 未验证） |
+| 手机 | Android 6 及以上（APK 的 `minSdkVersion` 为 23）；或支持 PWA 的浏览器（iOS 未验证） |
 
 ## 15 分钟上手
 
@@ -332,7 +332,7 @@ npm test        # 单元 + API 测试（不需要真实 omp）
 npm run smoke   # 真实 omp + tmux + 本地 relay；创建并清理临时 profile/session
 ```
 
-`npm run smoke` 需要本机有 `omp`、`tmux`，会启动隔离的 `OMP_PROFILE=omp-mobile-smoke`，覆盖 start/list/link/stop 和 PTY。
+`npm run smoke` 需要本机有 `omp`、`tmux`，会启动隔离的 `OMP_PROFILE=omp-mobile-smoke-<pid>-<时间戳>`，覆盖 start/list/link/stop 和 PTY，结束后删除该 profile 与临时 state 目录。
 
 ### 目录
 

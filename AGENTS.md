@@ -44,7 +44,7 @@ npm run smoke                                 # 需要本机 omp 与 tmux，会�
 - 路径先过 `isWithinRoots`，不能假设 `OMP_REMOTE_ROOTS` 之外安全。拼接 shell 命令一律用 `shellQuote`。
 - 外部命令经适配器统一执行，Linux 适配器走 `execFile`，WSL 适配器走 `runWsl`。测试注入 fake adapter，不在测试里起真实 omp、tmux 或 WSL。
 - node-pty 保持可选依赖语义，导入失败只降级终端。
-- 不提交 `public/update.json`、`public/omp-mobile-latest.apk`、个人 APK 与 keystore，规则见 `.gitignore`。个人 APK 内嵌 bridge 地址与 token，不能分享。
+- 通用 APK `public/omp-mobile-<版本>.apk` 随版本入库，手机直接从仓库下载。不提交 `public/update.json`、`public/omp-mobile-latest.apk`、`public/omp-mobile-personal.apk` 与 keystore，规则见 `.gitignore`。个人 APK 内嵌 bridge 地址与 token，不能分享。
 
 ## 重要文件
 

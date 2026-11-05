@@ -6,5 +6,6 @@ dist/
 *.idsig
 .DS_Store
 npm-debug.log*
-public/omp-mobile-*.apk
+public/omp-mobile-latest.apk
+public/omp-mobile-personal.apk
 public/update.json

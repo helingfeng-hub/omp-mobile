@@ -61,6 +61,23 @@ function cleanup({ stateDir, root, sessionDir }) {
   fs.rmSync(sessionDir, { recursive: true, force: true });
 }
 
+// 假 tmux 以 NUL 分隔 argv 再 base64 记录，避免 printf %q 在 C locale 下把中文转义。
+function writeFakeTmux(file, log) {
+  fs.writeFileSync(
+    file,
+    `#!/bin/bash\nprintf '%s\\0' "$@" | base64 -w0 >> ${JSON.stringify(log)}\nprintf '\\n' >> ${JSON.stringify(log)}\n`,
+    { mode: 0o755 },
+  );
+}
+
+function readTmuxCalls(log) {
+  return fs
+    .readFileSync(log, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => Buffer.from(line, "base64").toString("utf8").split("\0").slice(0, -1));
+}
+
 test("prompt sends text to the selected tmux session", async () => {
   const env = setup({ rows: [{ name: "omp-test" }] });
   const adapter = fakeAdapter(env.config, env.rows);
@@ -104,27 +121,22 @@ test("Linux prompt uses bracketed paste before Enter", async () => {
   const env = setup();
   const log = path.join(env.stateDir, "tmux.log");
   const tmuxBin = path.join(env.stateDir, "tmux");
-  fs.writeFileSync(
-    tmuxBin,
-    `#!/bin/bash\nprintf '%q ' "$@" >> ${JSON.stringify(log)}\nprintf '\\n' >> ${JSON.stringify(log)}\n`,
-    { mode: 0o755 },
-  );
-  const config = { ...env.config, tmuxBin };
-  const adapter = new LinuxAdapter(config);
+  writeFakeTmux(tmuxBin, log);
+  const adapter = new LinuxAdapter({ ...env.config, tmuxBin });
   try {
     await adapter.sendPrompt("omp-test", "第一行\n第二行");
-    const calls = fs.readFileSync(log, "utf8").trim().split("\n");
-    const setIndex = calls.findIndex((line) => /set-buffer/.test(line));
-    const pasteIndex = calls.findIndex((line) => /paste-buffer/.test(line));
-    const enterIndex = calls.findIndex((line) => /send-keys/.test(line));
+    const calls = readTmuxCalls(log);
+    const setIndex = calls.findIndex((args) => args.includes("set-buffer"));
+    const pasteIndex = calls.findIndex((args) => args.includes("paste-buffer"));
+    const enterIndex = calls.findIndex((args) => args.includes("send-keys"));
     assert.ok(setIndex >= 0, "set-buffer is called");
     assert.ok(pasteIndex > setIndex, "paste follows set");
     assert.ok(enterIndex > pasteIndex, "Enter follows paste");
-    assert.match(calls[setIndex], /--/);
-    assert.match(calls[setIndex], /第一行/);
-    assert.match(calls[pasteIndex], /-p/);
-    assert.match(calls[enterIndex], /Enter/);
-    assert.ok(calls.some((line) => /delete-buffer/.test(line)), "buffer is cleaned up");
+    assert.ok(calls[setIndex].includes("--"));
+    assert.ok(calls[setIndex].some((arg) => arg.includes("第一行")));
+    assert.ok(calls[pasteIndex].includes("-p"));
+    assert.ok(calls[enterIndex].includes("Enter"));
+    assert.ok(calls.some((args) => args.includes("delete-buffer")), "buffer is cleaned up");
   } finally {
     cleanup(env);
   }
@@ -134,20 +146,15 @@ test("Linux prompt appends an image mention", async () => {
   const env = setup();
   const log = path.join(env.stateDir, "tmux-image.log");
   const tmuxBin = path.join(env.stateDir, "tmux-image");
-  fs.writeFileSync(
-    tmuxBin,
-    `#!/bin/bash\nprintf '%q ' "$@" >> ${JSON.stringify(log)}\nprintf '\\n' >> ${JSON.stringify(log)}\n`,
-    { mode: 0o755 },
-  );
+  writeFakeTmux(tmuxBin, log);
   const adapter = new LinuxAdapter({ ...env.config, tmuxBin });
   try {
     await adapter.sendPrompt("omp-test", "看看这个", "/tmp/pic.png");
-    const calls = fs.readFileSync(log, "utf8").trim().split("\n");
-    const setLine = calls.find((line) => /set-buffer/.test(line));
-    assert.ok(setLine, "set-buffer is called");
-    assert.match(setLine, /看看这个/);
-    assert.match(setLine, /@\/tmp\/pic\.png/);
-    assert.ok(calls.some((line) => /send-keys/.test(line) && /Enter/.test(line)));
+    const calls = readTmuxCalls(log);
+    const setCall = calls.find((args) => args.includes("set-buffer"));
+    assert.ok(setCall, "set-buffer is called");
+    assert.ok(setCall.some((arg) => arg.includes("看看这个") && arg.includes("@/tmp/pic.png")));
+    assert.ok(calls.some((args) => args.includes("send-keys") && args.includes("Enter")));
   } finally {
     cleanup(env);
   }

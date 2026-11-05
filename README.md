@@ -6,7 +6,9 @@
 
 **把电脑里的 [omp](https://github.com/can1357/oh-my-pi) 搬到手机上。**
 
-omp mobile 是 omp 的远程控制面板：电脑上跑一个 bridge，手机经 Tailscale 私有网络连进来，查看并继续电脑上的 omp 会话。打开 App 时如果还没有会话，会自动在默认目录启动一个；已有会话直接列出。默认聊天是 bridge 读取会话文件的实时视图，提示词从 bridge 注入 tmux；完整 Collab 房间通过按钮打开，不开放公网端口。
+omp mobile 是 omp 的远程控制面板：电脑上跑一个 bridge，手机经带域名和受信任证书的 HTTPS 入口连进来，查看并继续电脑上的 omp 会话。公网入口放在腾讯云服务器，云端 Nginx 终止 TLS，frp 把请求转发到工作站上的 bridge。打开 App 时如果还没有会话，会自动在默认目录启动一个；已有会话直接列出。默认聊天是 bridge 读取会话文件的实时视图，提示词从 bridge 注入 tmux；ask 提问直接在会话页显示为选项，不需要切换页面。
+
+> 云服务器部署、Nginx 证书和 frp 配置见 [docs/cloud-connection.md](docs/cloud-connection.md)。
 
 适合已经在电脑上用 omp 写代码、但人经常不在工位的人：地铁上补一句需求、夜里盯长任务、出门前审一眼 diff。
 
@@ -23,10 +25,11 @@ omp mobile 是 omp 的远程控制面板：电脑上跑一个 bridge，手机经
 | 功能 | 说明 |
 | --- | --- |
 | 自动会话 | 打开 App 时没有会话就自动在默认目录启动；已有会话直接列出，不用再点启动 |
-| 实时对话 | 流式文本、thinking、工具卡片、子代理进度、模型与上下文状态 |
+| 实时对话 | 流式文本、thinking、工具卡片、表格/代码块、子代理进度、模型与上下文状态 |
 | 会话状态 | 当前会话顶部显示会话名、模型和上下文使用量 |
 | 启动画面 | 冷启动短暂展示 omp mobile Logo，再进入会话列表 |
-| 远程控制 | 原生输入框发提示词；打开 Collab 处理确认/选择弹窗 |
+| 远程控制 | 原生输入框发提示词；ask 提问直接显示选项，点选或自定义回答 |
+| 图片输入 | 原生输入框可选一张 JPEG、PNG 或 WebP，压缩后上传到 bridge，再由 omp 读取 |
 | 会话列表 | 显示主机名和会话标题；点任意会话；不是 bridge 托管、电脑上正在运行的会话先只读，停止后手机自动接管；已结束的会话直接恢复输入；手机创建的 tmux 会话右侧 ✕ 可停止并删除 |
 | 工作站会话 | 工作站缓存的历史会话也在同一个列表；恢复使用会话记录的 cwd，不需要手机重新创建，host 重建后自动刷新链接 |
 | 实时进度 | 运行中的会话显示只读实时进度；恢复后底部是原生输入框，多行自动增高，消息区独立滚动 |
@@ -42,7 +45,7 @@ omp mobile 是 omp 的远程控制面板：电脑上跑一个 bridge，手机经
 ## 它不是什么
 
 - **不是云服务**：没有服务器托管你的会话、代码或凭据；bridge 跑在你自己电脑上。
-- **不是公网入口**：bridge 默认只监听 `127.0.0.1`，靠 Tailscale Serve 暴露给同一个 tailnet。不要用 Funnel，也不要做端口映射。
+- **bridge 不直接暴露公网**：bridge 默认只监听 `127.0.0.1`，公网入口只放在云端 Nginx 的 443，由 frp 转发。不要把 8787 直接映射到公网。
 - **不是多租户平台**：一个 bridge 一个 token，适合个人或“每人各自部署一套”。不要拿它给互不信任的人共用。
 
 ## 你需要什么
@@ -50,12 +53,12 @@ omp mobile 是 omp 的远程控制面板：电脑上跑一个 bridge，手机经
 | 项 | 要求 |
 | --- | --- |
 | 电脑 | Linux（已验证）或 Windows + WSL2；macOS 理论可用但未验证 |
-| 常开 | 电脑休眠时手机连不上，Tailscale 也无法远程唤醒 |
+| 常开 | 电脑休眠时手机连不上，frp 也无法远程唤醒 |
 | Node.js | 20 或更高（`node -v`） |
 | omp | 已安装并完成模型登录（`omp --version`） |
 | tmux | 用于托管会话，`tmux -V` |
 | 模型账号 | 你自己的 provider API key 或 OAuth；费用由各自账号承担 |
-| 网络 | 电脑和手机加入同一个 Tailscale tailnet，开启 HTTPS 证书 |
+| 网络 | 一台带域名的云服务器，手机通过 HTTPS 连接；云端 Nginx 和 frp 见 [docs/cloud-connection.md](docs/cloud-connection.md) |
 | 手机 | Android 8+；或支持 PWA 的浏览器（iOS 未验证） |
 
 ## 15 分钟上手
@@ -89,29 +92,20 @@ OMP_REMOTE_ROOTS="$HOME/projects" npm start
 - 恢复工作站历史会话时使用会话文件记录的 cwd，不受这个白名单限制；新建会话仍受限制。
 - 验证：电脑浏览器打开 `http://127.0.0.1:8787`，输入 token，能看到主机名和会话列表。
 
-### 3. 电脑：发布到 tailnet
+### 3. 云端：配置 HTTPS 与 frp
 
-电脑和手机安装 [Tailscale](https://tailscale.com/download) 并登录同一账号；在 tailnet 管理页开启 MagicDNS 和 HTTPS 证书。
+在腾讯云服务器上安装 Nginx 和 frps，配置域名 `ompmobile.example.cn`、受信任证书和 7000 端口的 frp 隧道。工作站运行 frpc，把 `127.0.0.1:8787` 转发到云端。完整步骤见 [docs/cloud-connection.md](docs/cloud-connection.md)。
 
-```bash
-tailscale serve --bg 8787
-tailscale serve status
-```
-
-手机访问 `https://<host>.<tailnet>.ts.net/`。
-
-验证：手机浏览器能打开控制台登录页。
-
-> 不要用 `tailscale funnel`。不要把 8787 映射到公网。ACL 只放行需要的设备。
+云端只暴露 80、443、7000。8787 只绑定 loopback。手机不需要 Tailscale 或 WireGuard。
 
 ### 4. 手机：安装壳
 
 两种任选：
 
-- **APK**：从 [Releases](https://github.com/helingfeng-hub/omp-mobile/releases) 下载 `omp-mobile-2.0.0.apk`，允许“未知来源”后安装。
-- **PWA**：Chrome 打开 bridge 地址 → 菜单 → 添加到主屏幕。
+- **APK**：从 JihuLab 仓库的 `public/omp-mobile-3.0.0.apk` 下载通用包，允许“未知来源”后安装。通用包没有内嵌 URL 或 token。
+- **PWA**：Chrome 打开 bridge 的 HTTPS 地址 → 菜单 → 添加到主屏幕。
 
-首次打开填 bridge 地址（例如 `https://host.tailnet.ts.net/`）；进入后在右上角 ⚙ 填 API token。APK 里**长按页面**可重新设置地址。
+首次打开填 bridge 地址（例如 `https://ompmobile.example.cn/`）；进入后在右上角 ⚙ 填 API token。APK 里**长按页面**可重新设置地址。
 
 ### 5. 打开第一个会话
 
@@ -123,7 +117,7 @@ App 打开后会显示主机名和会话列表。没有会话时，bridge 会自
 
 ## 和朋友一起用
 
-推荐**各自部署一套**：每人自己的电脑、自己的 omp 账号和模型费用、自己的 tailnet。代码相同，互不影响。
+推荐**各自部署一套**：每人自己的电脑、自己的 omp 账号和模型费用、自己的 bridge token 和域名或子域名。代码相同，互不影响。不要共用同一个 bridge token。
 
 想互相看进度时，在自己电脑上执行：
 
@@ -143,7 +137,7 @@ omp collab link <instanceId|pid>         # control 链接（等于执行权限�
 flowchart LR
   P["手机 APK / PWA"] -->|"HTTPS + Bearer"| B["bridge 127.0.0.1:8787"]
   B -->|"读会话文件 / api/live"| P
-  P -->|"原生输入框 / prompt"| B
+  P -->|"原生输入框 / prompt 或图片"| B
   B -->|"tmux send-keys"| O["omp"]
   P -.->|"WSS + 一次性 ticket"| B -->|"PTY"| T["tmux / shell"]
   P -->|"Collab 按钮 / WSS E2E"| R["my.omp.sh relay"] --> O
@@ -156,7 +150,7 @@ flowchart LR
 1. 手机 `POST /api/sessions {cwd}`。
 2. bridge 在 tmux 里运行 `omp --config <overlay> --cwd <cwd>`；overlay 设置 `collab.autoStart: control`。
 3. bridge 轮询 `omp collab list --json`，找到对应 host。
-4. 手机默认 `GET /api/live?session=<name>` 拉实时消息；原生输入框 `POST /api/sessions/<name>/prompt {text}`，bridge 用 `tmux set-buffer`、`paste-buffer` 和 Enter 注入 host。
+4. 手机默认 `GET /api/live?session=<name>` 拉实时消息；原生输入框先按需 `POST /api/sessions/<name>/image` 保存图片，再 `POST /api/sessions/<name>/prompt {text, image?}`，bridge 用 `tmux set-buffer`、`paste-buffer` 和 Enter 注入 host。
 5. 需要完整 Collab 房间或审批时，手机 `GET /api/sessions/<name>/link?access=control|view`，在 iframe 打开该链接。
 6. `/new`、`/resume` 会轮换 generation；链接过期时 bridge 自动重新获取。
 
@@ -169,7 +163,7 @@ flowchart LR
 
 ## 安全（务必读）
 
-- **bridge 只监听 loopback**，外层用 Tailscale Serve；不要把 8787 暴露到公网。
+- **bridge 只监听 loopback**，公网只到云端 Nginx 的 443，由 frp 转发；不要把 8787 暴露到公网。
 - **API token 是第二道门**。它保存在手机 localStorage；共用设备或录屏时注意。
 - **原生输入框等于电脑的远程执行权限。** 提示词经 bridge 直接注入 tmux，不是 Collab guest，能触发 host 的所有工具；远程使用时按下面的方式收紧 omp 审批。
 - **Collab control 链接也等于远程执行权限。** 只围观就用 view 链接；手机打开 Collab 时按会话状态取 control 或 view。
@@ -182,16 +176,16 @@ flowchart LR
 
   不要长期 `yolo`。
 - **个人 APK 内嵌 token**，只在自己设备上安装。构建脚本的默认签名口令是公开的；自己发布 APK 前用 `OMP_ANDROID_KEYSTORE_PASS` 换掉，并备份 `~/.config/omp-mobile/android.keystore`（升级必须用同一把 key）。
-- **`update.json` 无鉴权**（仅 tailnet 可达），不要往里放敏感信息。
+- **`update.json` 无鉴权**，不要往里放敏感信息。通用 APK 不内嵌 URL 或 token。
 
 ## 常见问题
 
 ### 手机打不开 bridge 地址
 
-1. `tailscale status` 看两端是否在线、是否同一 tailnet。
-2. `tailscale serve status` 确认代理到 `127.0.0.1:8787`。
-3. 确认 tailnet 已开启 HTTPS 证书；证书未就绪时 `*.ts.net` 会握手失败。
-4. 在电脑上 `curl -I http://127.0.0.1:8787/healthz`，排除 bridge 自身问题。
+1. 在公网执行 `curl -sS https://ompmobile.example.cn/healthz`，应返回 `{"ok":true}`。
+2. 云端检查 `systemctl is-active frps` 和 7000 端口。
+3. 工作站检查 `systemctl --user status frpc-omp`，日志里应有 `login to server success`。
+4. 云端执行 `curl -H "Host: ompmobile.example.cn" http://127.0.0.1:8787/healthz`，排除 Nginx 或 bridge 问题。
 
 ### 返回 401
 
@@ -219,11 +213,11 @@ cat ~/.config/omp-remote/token
 
 ### 电脑休眠 / 关机
 
-无法远程冷启动，Tailscale 不能唤醒。需要常开、Wake-on-LAN 或智能插座。
+无法远程冷启动，frp 不能唤醒。需要常开、Wake-on-LAN 或智能插座。
 
 ### Windows / WSL2
 
-omp 和 tmux 跑在 WSL2，bridge 跑在 Windows 原生 Node，通过 `wsl.exe` 操作；Tailscale 也装在 Windows 上，避免 WSL 网络转发。
+omp 和 tmux 跑在 WSL2，bridge 跑在 Windows 原生 Node，通过 `wsl.exe` 操作；frpc 也放在 Windows 上，把 `127.0.0.1:8787` 转发到云端。
 
 ```bat
 set OMP_REMOTE_ADAPTER=wsl
@@ -236,7 +230,7 @@ node src\index.js
 
 ### 想换端口 / 管多台电脑
 
-改 `OMP_REMOTE_PORT` 并同步改 `tailscale serve` 的目标端口。APK 只记一个地址，长按页面可切换；多台电脑建议分别用 PWA 图标。
+改 `OMP_REMOTE_PORT` 并同步改 frpc 的 `localPort`。APK 只记一个地址，长按页面可切换；多台电脑建议分别用 PWA 图标。
 
 ## 进阶
 
@@ -259,6 +253,7 @@ node src\index.js
 | `OMP_REMOTE_NAME` | 主机名 | 手机端显示名 |
 | `OMP_REMOTE_TERMINAL` | `1` | `0` 关闭 Shell |
 | `OMP_REMOTE_START_TIMEOUT_MS` | `30000` | 等待 Collab host 的超时 |
+| `OMP_REMOTE_MAX_UPLOAD` | `8388608` | 单张图片上传上限，单位字节 |
 | `OMP_REMOTE_SESSION_DIR` | `~/.omp/agent/sessions` | 读取 omp 会话标题，用于手机端显示和活跃会话判断 |
 | `OMP_PROFILE` | 空 | 传给 omp 的 profile；用于隔离会话/凭据 |
 
@@ -285,7 +280,8 @@ loginctl enable-linger "$USER"      # 注销后继续运行
 | POST | `/api/sessions` | `{cwd}` 新建 tmux + omp；`{resume}` 恢复工作站会话；运行中返回 409 `session_in_use` |
 | DELETE | `/api/sessions/:name` | 停止会话 |
 | GET | `/api/sessions/:name/link?access=control\|view` | 取 Collab 链接 |
-| POST | `/api/sessions/:name/prompt` | `{text}`，把提示词注入该 tmux 会话 |
+| POST | `/api/sessions/:name/image` | 原始图片字节，`Content-Type` 为 `image/jpeg`、`image/png` 或 `image/webp`，返回保存路径 |
+| POST | `/api/sessions/:name/prompt` | `{text, image?}`，把提示词和可选图片注入该 tmux 会话 |
 | GET | `/api/sessions/:name/output?lines=100` | tmux 最近输出 |
 | POST | `/api/terminal/ticket` | `{session?}` 或 `{cwd?}`，一次性终端 ticket |
 | WS | `/ws/terminal?ticket=...` | PTY 输出（binary）和输入（JSON） |
@@ -307,7 +303,7 @@ VERSION="2.0.0" VERSION_NAME="2.0.0" VERSION_CODE=23 \
 个人包（内嵌地址和 token，**不要提交或分享**）：
 
 ```bash
-OMP_MOBILE_URL="https://host.tailnet.ts.net/" \
+OMP_MOBILE_URL="https://ompmobile.example.cn/" \
 OMP_MOBILE_TOKEN="$(cat ~/.config/omp-remote/token)" \
 VERSION="0.1.2-personal" VERSION_NAME="0.1.2" VERSION_CODE=4 \
 OMP_MOBILE_UPDATE_NOTES="修复..." \
@@ -343,7 +339,9 @@ deploy/         systemd 示例
 - 电脑休眠/关机时无法远程冷启动。
 - 不是由本 bridge 托管的电脑端会话，手机只读。bridge 用 host、会话文件句柄和最后事件 `session_exit` 判断；近期没有结束标记的会话按运行中处理，超过 7 天按已放弃处理。会话正常结束后手机自动恢复并取得输入。
 - 手机接管后不要再在电脑上向同一会话输入，否则两个 omp 进程会同时写会话文件。
-- 原生输入框通过 tmux 直接输入 host，能执行 `/model`、`/compact`、`!` 等 host-only 命令；Collab guest 仍不能。审批弹窗和完整房间用 Collab 按钮打开。
+- 原生输入框通过 tmux 直接输入 host，能执行 `/model`、`/compact`、`!` 等 host-only 命令；ask 提问会在会话页底部原生显示，点选或输入答案后提交。其它类型的确认弹窗仍只在电脑端 TUI 处理。
+- markdown 表格会渲染成原生 HTML 表格；代码和图示用等宽块显示。mermaid/svg 不渲染成图，仍以源码块展示。
+- 图片输入第一版每次一张，支持 JPEG、PNG、WebP，客户端压缩到最长边 2048 px、最大 5 MB。上传文件保存在 `stateDir/uploads`，24 小时后清理。APK 的 WebView 还没有文件选择器，图片输入目前只在 Chrome/PWA 可用。
 - `/new`、`/resume` 后 room generation 会轮换；Collab 视图里点“重新连接”即可让 bridge 取新链接。
 - 没有内置推送；锁屏后 WebSocket 可能断开，重开页面恢复。
 - APK 只保存一个 bridge 地址；多主机用 PWA 分别添加。
@@ -353,4 +351,4 @@ deploy/         systemd 示例
 
 [MIT](LICENSE) © 2026 helingfeng
 
-感谢 [omp](https://github.com/can1357/oh-my-pi) 及其 Collab 协议、[Tailscale](https://tailscale.com)、[xterm.js](https://xtermjs.org)、[node-pty](https://github.com/microsoft/node-pty) 和 [ws](https://github.com/websockets/ws)。
+感谢 [omp](https://github.com/can1357/oh-my-pi) 及其 Collab 协议、[xterm.js](https://xtermjs.org)、[node-pty](https://github.com/microsoft/node-pty) 和 [ws](https://github.com/websockets/ws)。

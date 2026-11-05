@@ -5,6 +5,8 @@ import { findHostForSession, linkForHost, listHosts, waitForHost } from "./colla
 import { parseSessionStatus } from "./status.js";
 import { createSessionTitleReader } from "./session-title.js";
 import { createSessionLog } from "./session-log.js";
+import { answerAsk, cancelAsk } from "./ask-driver.js";
+import { isUploadPath, pruneUploads, saveUpload } from "./uploads.js";
 
 const ABANDONED_SESSION_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -68,6 +70,9 @@ export class SessionManager {
     this.adapter = adapter;
     this.overlayDir = path.join(config.stateDir, "overlays");
     fs.mkdirSync(this.overlayDir, { recursive: true, mode: 0o700 });
+    this.uploadDir = path.join(config.stateDir, "uploads");
+    fs.mkdirSync(this.uploadDir, { recursive: true, mode: 0o700 });
+    pruneUploads(this.uploadDir);
     this.sessionTitle = createSessionTitleReader(config.sessionDir);
     this.sessionLog = createSessionLog(config.sessionDir);
     this.sessions = new Map();
@@ -75,6 +80,7 @@ export class SessionManager {
     this.hostsAt = 0;
     this.refreshing = null;
     this.resumeRequests = new Map();
+    this.asksInFlight = new Map();
   }
 
   async getHosts({ force = false } = {}) {
@@ -414,22 +420,15 @@ export class SessionManager {
     return this.adapter.capture(name, lines);
   }
 
-  async prompt(name, text) {
-    this.#assertName(name);
+  async prompt(name, text, image) {
+    const entry = await this.#entryFor(name);
     const value = typeof text === "string" ? text : String(text ?? "");
-    if (!value.trim()) {
+    const imagePath = image ? String(image) : null;
+    if (!value.trim() && !imagePath) {
       throw new AppError("prompt is empty", 400, "prompt_empty");
     }
     if (value.length > 32 * 1024) {
       throw new AppError("prompt is too large", 413, "prompt_too_large");
-    }
-    let entry = this.sessions.get(name);
-    if (!entry) {
-      await this.refresh({ force: true });
-      entry = this.sessions.get(name);
-    }
-    if (!entry) {
-      throw new AppError(`unknown session: ${name}`, 404, "session_not_found");
     }
     if (this.#readOnly(entry)) {
       throw new AppError(
@@ -438,8 +437,137 @@ export class SessionManager {
         "session_read_only",
       );
     }
-    await this.adapter.sendPrompt(name, value);
+    if (imagePath) {
+      if (!isUploadPath(this.uploadDir, name, imagePath)) {
+        throw new AppError("图片路径无效", 400, "image_invalid");
+      }
+      let stat;
+      try {
+        stat = fs.statSync(imagePath);
+      } catch {
+        throw new AppError("图片不存在", 400, "image_missing");
+      }
+      if (!stat.isFile()) {
+        throw new AppError("图片不存在", 400, "image_missing");
+      }
+    }
+    const promptText = value.trim() || "请看这张图片。";
+    await this.adapter.sendPrompt(name, promptText, imagePath);
     return { sent: true };
+  }
+
+  async uploadImage(name, buffer, contentType) {
+    const entry = await this.#entryFor(name);
+    if (this.#readOnly(entry)) {
+      throw new AppError(
+        "这个会话正在电脑上运行，手机只能查看，不能上传",
+        409,
+        "session_read_only",
+      );
+    }
+    if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+      throw new AppError("图片为空", 400, "image_empty");
+    }
+    if (buffer.length > this.config.maxUploadBytes) {
+      throw new AppError("图片太大", 413, "image_too_large");
+    }
+    const image = saveUpload(this.uploadDir, name, buffer, contentType);
+    pruneUploads(this.uploadDir);
+    return image;
+  }
+
+  async #entryFor(name) {
+    this.#assertName(name);
+    let entry = this.sessions.get(name);
+    if (!entry) {
+      await this.refresh({ force: true });
+      entry = this.sessions.get(name);
+    }
+    if (!entry) {
+      throw new AppError(`unknown session: ${name}`, 404, "session_not_found");
+    }
+    return entry;
+  }
+
+  async #pendingAsk(name) {
+    const live = await this.live(name);
+    return live.pendingAsk ?? null;
+  }
+
+  async answerAsk(name, { toolCallId, answers } = {}) {
+    const entry = await this.#entryFor(name);
+    if (this.#readOnly(entry)) {
+      throw new AppError(
+        "这个会话正在电脑上运行，手机只能查看，不能回答",
+        409,
+        "session_read_only",
+      );
+    }
+    const pending = await this.#pendingAsk(name);
+    if (!pending) {
+      throw new AppError("当前没有等待回答的问题", 409, "ask_not_pending");
+    }
+    if (toolCallId && String(toolCallId) !== pending.toolCallId) {
+      throw new AppError("问题已经变化，请刷新后重试", 409, "ask_stale");
+    }
+    if (this.asksInFlight.has(name)) {
+      throw new AppError("正在提交上一个回答", 409, "ask_busy");
+    }
+    const task = answerAsk({
+      adapter: this.adapter,
+      name,
+      ask: pending,
+      answers,
+      isPending: async () => {
+        try {
+          const live = await this.live(name);
+          return Boolean(live.pendingAsk && live.pendingAsk.toolCallId === pending.toolCallId);
+        } catch {
+          return false;
+        }
+      },
+    }).finally(() => {
+      this.asksInFlight.delete(name);
+    });
+    this.asksInFlight.set(name, task);
+    return task;
+  }
+
+  async cancelAsk(name, { toolCallId } = {}) {
+    const entry = await this.#entryFor(name);
+    if (this.#readOnly(entry)) {
+      throw new AppError(
+        "这个会话正在电脑上运行，手机只能查看，不能取消",
+        409,
+        "session_read_only",
+      );
+    }
+    const pending = await this.#pendingAsk(name);
+    if (!pending) {
+      throw new AppError("当前没有等待回答的问题", 409, "ask_not_pending");
+    }
+    if (toolCallId && String(toolCallId) !== pending.toolCallId) {
+      throw new AppError("问题已经变化，请刷新后重试", 409, "ask_stale");
+    }
+    if (this.asksInFlight.has(name)) {
+      throw new AppError("正在提交回答", 409, "ask_busy");
+    }
+    const task = cancelAsk({
+      adapter: this.adapter,
+      name,
+      isPending: async () => {
+        try {
+          const live = await this.live(name);
+          return Boolean(live.pendingAsk && live.pendingAsk.toolCallId === pending.toolCallId);
+        } catch {
+          return false;
+        }
+      },
+    }).finally(() => {
+      this.asksInFlight.delete(name);
+    });
+    this.asksInFlight.set(name, task);
+    return task;
   }
 
   async live(name) {
@@ -524,6 +652,14 @@ export class SessionManager {
     const entry = this.get(name);
     const items = Array.isArray(live.items) ? live.items : [];
     const last = items.length > 0 ? items[items.length - 1] : null;
+    let lastAssistant = null;
+    for (let index = items.length - 1; index >= 0; index -= 1) {
+      const item = items[index];
+      if (item.kind !== "assistant") continue;
+      if (typeof item.text !== "string" || item.text.trim() === "") continue;
+      lastAssistant = item;
+      break;
+    }
     return {
       name,
       title: live.title || entry.host?.title || "",
@@ -540,6 +676,15 @@ export class SessionManager {
             ts: last.ts || null,
             id: last.id || null,
             name: last.name || "",
+          }
+        : null,
+      lastAssistant: lastAssistant
+        ? {
+            kind: lastAssistant.kind,
+            text: lastAssistant.text,
+            ts: lastAssistant.ts || null,
+            id: lastAssistant.id || null,
+            name: lastAssistant.name || "",
           }
         : null,
     };

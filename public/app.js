@@ -26,11 +26,22 @@ const state = {
   chatLinkRefreshing: false,
   collabOpen: false,
   sendingPrompt: false,
+  imageProcessing: false,
+  sendPhase: "",
   live: null,
   liveVersion: "",
   liveIdleTicks: 0,
   livePinned: true,
   liveTimer: null,
+  askKey: null,
+  askAnswers: null,
+  askSubmitting: false,
+  askError: "",
+  pendingImage: null,
+  deepseek: null,
+  deepseekLoading: false,
+  deepseekFetchedAt: 0,
+  deepseekError: "",
 };
 
 class AuthError extends Error {}
@@ -64,6 +75,77 @@ function setOnline(value) {
 
 function setHostStatus(text) {
   $("#host-sub").textContent = text;
+}
+
+function formatCny(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return "—";
+  return new Intl.NumberFormat("zh-CN", {
+    style: "currency",
+    currency: "CNY",
+    minimumFractionDigits: 2,
+  }).format(number);
+}
+
+function renderDeepSeek() {
+  const data = state.deepseek;
+  const balance = data?.balance?.primary || null;
+  const usage = data?.usage || null;
+  const balanceNode = $("#deepseek-balance");
+  if (!balanceNode) return;
+
+  if (balance) {
+    balanceNode.textContent = formatCny(balance.total);
+  } else if (state.deepseekLoading && !data) {
+    balanceNode.textContent = "—";
+  } else if (data?.balanceError === "no_key") {
+    balanceNode.textContent = "未配置";
+  } else {
+    balanceNode.textContent = "不可用";
+  }
+
+  $("#deepseek-tokens").textContent = usage ? formatTokens(usage.totalTokens) : "—";
+  const cost = Number(usage?.costCny);
+  $("#deepseek-cost").textContent = Number.isFinite(cost) && cost > 0
+    ? `≈ ${formatCny(cost)}`
+    : "";
+
+  const updated = $("#deepseek-updated");
+  if (state.deepseekLoading) {
+    updated.textContent = "更新中…";
+  } else if (state.deepseekError) {
+    updated.textContent = "更新失败";
+  } else if (data?.updatedAt) {
+    const time = new Date(data.updatedAt).toLocaleTimeString("zh-CN", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    updated.textContent = `更新于 ${time}`;
+  } else {
+    updated.textContent = "";
+  }
+}
+
+async function loadDeepSeek({ force = false } = {}) {
+  if (!state.token || state.deepseekLoading) return;
+  if (!force && state.deepseekFetchedAt && Date.now() - state.deepseekFetchedAt < 60_000) {
+    return;
+  }
+  state.deepseekLoading = true;
+  renderDeepSeek();
+  try {
+    const data = await api(`/api/deepseek${force ? "?refresh=1" : ""}`, { timeout: 15_000 });
+    state.deepseek = data;
+    state.deepseekError = "";
+    state.deepseekFetchedAt = Date.now();
+  } catch (error) {
+    if (error instanceof AuthError) return;
+    state.deepseekError = error.message;
+    state.deepseekFetchedAt = Date.now();
+  } finally {
+    state.deepseekLoading = false;
+    renderDeepSeek();
+  }
 }
 
 function setAuthVisible(visible) {
@@ -145,7 +227,7 @@ function showConnectionError() {
   empty.classList.remove("hidden");
   empty.querySelector(".spinner").classList.add("hidden");
   $("#empty-message").textContent = "无法连接电脑";
-  $("#empty-detail").textContent = "请检查 Tailscale 和电脑端服务。";
+  $("#empty-detail").textContent = "请检查云端 HTTPS、frp 隧道和电脑端服务。";
   $("#empty-detail").classList.remove("hidden");
   $("#retry-button").classList.remove("hidden");
 }
@@ -164,6 +246,7 @@ async function loadState({ quiet = false, force = false } = {}) {
     setAuthVisible(false);
     setOnline(true);
     render();
+    void loadDeepSeek();
     refreshChatLinkIfStale();
   } catch (error) {
     if (error instanceof AuthError) return;
@@ -220,7 +303,14 @@ async function resumeWorkstationSession(session, { quietInUse = false } = {}) {
 
 async function createSession() {
   if (state.creatingSession || state.autoStarting || state.resumingSession) return;
-  const cwd = (state.data?.sessions || [])[0]?.cwd || state.data?.roots?.[0];
+  const roots = state.data?.roots || [];
+  const firstCwd = String((state.data?.sessions || [])[0]?.cwd || "");
+  const insideRoot = roots.some((root) => {
+    const base = String(root || "").replace(/[\\/]+$/, "");
+    return Boolean(base)
+      && (firstCwd === base || firstCwd.startsWith(`${base}/`) || firstCwd.startsWith(`${base}\\`));
+  });
+  const cwd = insideRoot ? firstCwd : roots[0];
   if (!cwd) {
     toast("没有可用的工作目录", true);
     return;
@@ -251,9 +341,13 @@ async function deleteSession(name) {
   const session = findSession(name);
   if (!session) return;
   const label = displayTitle(session);
-  if (!window.confirm(`删除会话“${label}”？\n\n这会停止电脑上的 tmux 会话，正在进行的输出会中断。`)) {
-    return;
-  }
+  const confirmed = await showConfirm({
+    title: "停止电脑会话",
+    message: `会停止“${label}”的 tmux 宿主，并中断正在进行的输出。\n\n会话历史保留。`,
+    confirmText: "停止",
+    tone: "danger",
+  });
+  if (!confirmed) return;
   try {
     await api(`/api/sessions/${encodeURIComponent(name)}`, { method: "DELETE" });
     if (state.chatSession === name) closeChat();
@@ -476,6 +570,7 @@ function startLivePoll(name) {
         state.liveVersion = data.version;
         renderLive(data);
       }
+      syncAsk();
       updateChatMeta();
       const ws = String(name).startsWith("ws:") ? findWorkstation(name) : null;
       if (ws && !ws.running && data.inUse === false && data.ended === true && !state.resumingSession) {
@@ -508,6 +603,150 @@ function liveTime(value) {
   return date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
 }
 
+const MARKDOWN_TABLE_COLS = 16;
+const MARKDOWN_TABLE_ROWS = 100;
+const MARKDOWN_SPECIAL_LIMIT = 240;
+const markdownCache = new Map();
+
+function inlineMarkdown(value) {
+  return escapeHtml(value).replace(/`([^`]+)`/g, "<code>$1</code>");
+}
+
+function tableAlign(spec) {
+  const value = String(spec || "").trim();
+  const left = value.startsWith(":");
+  const right = value.endsWith(":");
+  if (left && right) return "center";
+  if (right) return "right";
+  return "left";
+}
+
+function tableCells(line, limit = 0) {
+  let value = String(line || "").trim();
+  if (value.startsWith("|")) value = value.slice(1);
+  if (value.endsWith("|")) value = value.slice(0, -1);
+  const cells = value.split("|").map((cell) => cell.trim());
+  return limit > 0 ? cells.slice(0, limit) : cells;
+}
+
+function codeBlock(text, lang = "") {
+  const label = lang ? `<div class="live-code-lang">${escapeHtml(lang)}</div>` : "";
+  return `<div class="live-code">${label}<pre class="live-pre"><code>${escapeHtml(text)}</code></pre></div>`;
+}
+
+function diagramBlock(text) {
+  return `<pre class="live-pre live-diagram"><code>${escapeHtml(text)}</code></pre>`;
+}
+
+function renderTable(header, specs, rows) {
+  const aligns = header.map((_, index) => tableAlign(specs[index]));
+  const head = `<thead><tr>${header
+    .map((cell, index) => `<th class="live-align-${aligns[index]}">${inlineMarkdown(cell)}</th>`)
+    .join("")}</tr></thead>`;
+  const body = rows.length
+    ? `<tbody>${rows
+        .map((row) => `<tr>${header
+          .map((_, index) => `<td class="live-align-${aligns[index]}">${inlineMarkdown(row[index] ?? "")}</td>`)
+          .join("")}</tr>`)
+        .join("")}</tbody>`
+    : "";
+  return `<div class="live-table-wrap"><table class="live-table">${head}${body}</table></div>`;
+}
+
+function isTableStart(lines, index) {
+  if (!/^\s*\|/.test(lines[index] || "")) return false;
+  const next = lines[index + 1];
+  if (!next || !/^\s*\|/.test(next)) return false;
+  const header = tableCells(lines[index]);
+  const specs = tableCells(next);
+  if (header.length === 0 || header.length > MARKDOWN_TABLE_COLS) return false;
+  if (specs.length === 0 || specs.length > MARKDOWN_TABLE_COLS) return false;
+  return specs.every((cell) => /^:?-{3,}:?$/.test(cell));
+}
+
+function renderMarkdown(text) {
+  const lines = String(text ?? "").split("\n");
+  const out = [];
+  let special = 0;
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index];
+    const fence = /^\s*```([\w+#.-]*)\s*$/.exec(line);
+    if (fence) {
+      const lang = fence[1];
+      const body = [];
+      index += 1;
+      while (index < lines.length && !/^\s*```\s*$/.test(lines[index])) {
+        body.push(lines[index]);
+        index += 1;
+      }
+      if (index < lines.length) index += 1;
+      out.push(codeBlock(body.join("\n"), lang));
+      special += 1;
+      if (special > MARKDOWN_SPECIAL_LIMIT) return escapeHtml(text);
+      continue;
+    }
+    if (isTableStart(lines, index)) {
+      const header = tableCells(lines[index], MARKDOWN_TABLE_COLS);
+      const specs = tableCells(lines[index + 1], MARKDOWN_TABLE_COLS);
+      const table = [lines[index], lines[index + 1]];
+      index += 2;
+      while (index < lines.length && /^\s*\|/.test(lines[index])) {
+        table.push(lines[index]);
+        index += 1;
+      }
+      const rows = table.slice(2);
+      if (rows.length > MARKDOWN_TABLE_ROWS) {
+        out.push(diagramBlock(table.join("\n")));
+      } else {
+        out.push(renderTable(header, specs, rows.map((row) => tableCells(row, header.length))));
+      }
+      special += 1;
+      if (special > MARKDOWN_SPECIAL_LIMIT) return escapeHtml(text);
+      continue;
+    }
+    if (/[┌┐└┘├┤┬┴┼│─]/.test(line)) {
+      const block = [line];
+      index += 1;
+      while (index < lines.length && /[┌┐└┘├┤┬┴┼│─]/.test(lines[index])) {
+        block.push(lines[index]);
+        index += 1;
+      }
+      out.push(diagramBlock(block.join("\n")));
+      special += 1;
+      if (special > MARKDOWN_SPECIAL_LIMIT) return escapeHtml(text);
+      continue;
+    }
+    const heading = /^(#{1,4})\s+(.*)$/.exec(line);
+    if (heading) {
+      out.push(`<div class="live-heading live-h${heading[1].length}">${inlineMarkdown(heading[2])}</div>`);
+      special += 1;
+      if (special > MARKDOWN_SPECIAL_LIMIT) return escapeHtml(text);
+      index += 1;
+      continue;
+    }
+    out.push(escapeHtml(line));
+    index += 1;
+  }
+  return out.join("\n");
+}
+
+function renderMarkdownCached(text) {
+  const key = String(text ?? "");
+  if (markdownCache.has(key)) return markdownCache.get(key);
+  let html;
+  try {
+    html = renderMarkdown(key);
+  } catch {
+    html = escapeHtml(key);
+  }
+  markdownCache.set(key, html);
+  if (markdownCache.size > 300) {
+    markdownCache.delete(markdownCache.keys().next().value);
+  }
+  return html;
+}
+
 function renderLive(data) {
   const view = $("#chat-live");
   const list = $("#chat-live-list");
@@ -532,7 +771,7 @@ function renderLive(data) {
         const thinking = item.thinking
           ? `<details class="live-thinking"><summary>thinking</summary><pre>${escapeHtml(item.thinking)}</pre></details>`
           : "";
-        const text = item.text ? `<div class="live-text">${escapeHtml(item.text)}</div>` : "";
+        const text = item.text ? `<div class="live-text">${renderMarkdownCached(item.text)}</div>` : "";
         const tools = (item.tools || [])
           .map((tool) => {
             const label = [tool.name, tool.intent].filter(Boolean).join(" · ");
@@ -637,7 +876,13 @@ function visibleWorkstationSessions(data) {
   const managed = new Set(
     sessions.map((session) => session.host?.sessionId).filter(Boolean),
   );
-  const all = data?.workstationSessions || [];
+  const all = (data?.workstationSessions || []).filter((session) => {
+    const title = String(session.title || "").trim();
+    const cwd = String(session.cwd || "").replace(/[\\/]+$/, "");
+    if (!title && cwd === "/tmp") return false;
+    if (cwd === "/tmp" && title === "tmp 会话") return false;
+    return true;
+  });
   const byId = new Map(all.map((session) => [session.id, session]));
   const rootOf = (session) => {
     let current = session;
@@ -742,9 +987,11 @@ function render() {
 
   if ($("#chat-drawer").classList.contains("open")) renderDrawer();
   updateComposerState();
+  syncAsk();
   updateNewSessionButton();
   updateChatTitle();
   updateChatMeta();
+  updateChatStop();
 }
 
 function validChatUrl(raw) {
@@ -791,6 +1038,10 @@ async function openChat(name) {
   const readOnly = Boolean(session?.readOnly);
   state.collabOpen = false;
   state.sendingPrompt = false;
+  state.imageProcessing = false;
+  state.sendPhase = "";
+  resetAsk();
+  resetChatImage();
   overlay.classList.remove("collab");
   overlay.classList.toggle("readonly", readOnly);
   $("#chat-back").title = "返回主页";
@@ -889,17 +1140,398 @@ function autoGrowComposer() {
   updateComposerHeight();
 }
 
+function pendingAsk() {
+  const ask = state.live?.pendingAsk;
+  if (!ask || !Array.isArray(ask.questions) || ask.questions.length === 0) return null;
+  const session = state.chatSession ? findAnySession(state.chatSession) : null;
+  if (!session || session.readOnly || state.collabOpen) return null;
+  return ask;
+}
+
+function updateAskHeight() {
+  const panel = $("#ask-panel");
+  const overlay = $("#chat-overlay");
+  if (!panel || !overlay) return;
+  if (panel.classList.contains("hidden")) {
+    overlay.style.removeProperty("--ask-height");
+    return;
+  }
+  const height = Math.ceil(panel.getBoundingClientRect().height);
+  if (height > 0) {
+    overlay.style.setProperty("--ask-height", `${Math.min(height, Math.round(window.innerHeight * 0.64))}px`);
+  }
+}
+
+function resetAsk() {
+  state.askKey = null;
+  state.askAnswers = null;
+  state.askSubmitting = false;
+  state.askError = "";
+  const panel = $("#ask-panel");
+  if (panel) {
+    panel.classList.add("hidden");
+    panel.innerHTML = "";
+  }
+  const overlay = $("#chat-overlay");
+  if (overlay) {
+    overlay.classList.remove("asking");
+    overlay.style.removeProperty("--ask-height");
+  }
+}
+
+function renderAskQuestion(question, disabled) {
+  const answer = state.askAnswers?.[question.id] || { selected: [], custom: "" };
+  const custom = answer.custom || "";
+  const options = question.options
+    .map((option, index) => {
+      const on = answer.selected.includes(index) && (question.multi || !custom);
+      const marker = question.multi ? (on ? "☑" : "☐") : (on ? "◉" : "○");
+      const description = option.description
+        ? `<span class="ask-desc">${escapeHtml(option.description)}</span>`
+        : "";
+      return `<button type="button" class="ask-option${on ? " on" : ""}" data-ask-q="${escapeHtml(question.id)}" data-ask-i="${index}"${disabled}>
+        <span class="ask-marker">${marker}</span>
+        <span class="ask-copy">
+          <span class="ask-label">${escapeHtml(option.label)}</span>
+          ${description}
+        </span>
+      </button>`;
+    })
+    .join("");
+  const header = question.header
+    ? `<div class="ask-chip">${escapeHtml(question.header)}</div>`
+    : "";
+  return `<div class="ask-question" data-ask-question="${escapeHtml(question.id)}">
+    ${header}
+    <div class="ask-title">${escapeHtml(question.question)}</div>
+    <div class="ask-options">${options}</div>
+    <label class="ask-custom-wrap">
+      <span>其他</span>
+      <input type="text" class="ask-custom" data-ask-custom="${escapeHtml(question.id)}" value="${escapeHtml(custom)}" placeholder="自己输入答案…"${disabled} />
+    </label>
+  </div>`;
+}
+
+function renderAsk(ask) {
+  const panel = $("#ask-panel");
+  if (!panel) return;
+  const disabled = state.askSubmitting ? " disabled" : "";
+  const hint = ask.questions.length > 1 ? `${ask.questions.length} 个问题` : "点选后提交";
+  const error = state.askError
+    ? `<div class="ask-error">${escapeHtml(state.askError)}</div>`
+    : "";
+  panel.innerHTML = `<div class="ask-head">
+      <span class="ask-eyebrow">Agent 提问</span>
+      <span class="ask-hint">${hint}</span>
+    </div>
+    ${ask.questions.map((question) => renderAskQuestion(question, disabled)).join("")}
+    ${error}
+    <div class="ask-actions">
+      <button type="button" class="ask-cancel secondary" data-ask-cancel${disabled}>取消</button>
+      <button type="button" class="ask-submit primary" data-ask-submit${disabled}>${state.askSubmitting ? "提交中…" : "提交"}</button>
+    </div>`;
+  requestAnimationFrame(updateAskHeight);
+}
+
+function syncAsk() {
+  const panel = $("#ask-panel");
+  if (!panel) return;
+  const ask = pendingAsk();
+  if (!ask) {
+    resetAsk();
+    return;
+  }
+  if (state.askKey !== ask.toolCallId) {
+    state.askKey = ask.toolCallId;
+    state.askAnswers = {};
+    for (const question of ask.questions) {
+      state.askAnswers[question.id] = { selected: [], custom: "" };
+    }
+    state.askSubmitting = false;
+    state.askError = "";
+    renderAsk(ask);
+  }
+  panel.classList.remove("hidden");
+  $("#chat-overlay").classList.add("asking");
+  updateComposerState();
+  requestAnimationFrame(updateAskHeight);
+}
+
+function chooseAskOption(questionId, index) {
+  const ask = pendingAsk();
+  if (!ask || state.askSubmitting) return;
+  const question = ask.questions.find((item) => item.id === questionId);
+  const answer = state.askAnswers?.[questionId];
+  if (!question || !answer) return;
+  if (question.multi) {
+    const at = answer.selected.indexOf(index);
+    if (at >= 0) answer.selected.splice(at, 1);
+    else answer.selected.push(index);
+    answer.selected.sort((a, b) => a - b);
+  } else {
+    answer.selected = [index];
+    answer.custom = "";
+    const input = $("#ask-panel").querySelector(`[data-ask-custom="${CSS.escape(questionId)}"]`);
+    if (input) input.value = "";
+  }
+  const container = $("#ask-panel").querySelector(`[data-ask-question="${CSS.escape(questionId)}"]`);
+  if (!container) return;
+  container.querySelectorAll("button[data-ask-i]").forEach((button) => {
+    const on = answer.selected.includes(Number(button.dataset.askI));
+    button.classList.toggle("on", on);
+    const marker = button.querySelector(".ask-marker");
+    if (marker) {
+      marker.textContent = question.multi ? (on ? "☑" : "☐") : (on ? "◉" : "○");
+    }
+  });
+}
+
+async function submitAsk() {
+  const ask = pendingAsk();
+  const name = state.chatSession;
+  if (!ask || !name || state.askSubmitting) return;
+  const answers = [];
+  for (const question of ask.questions) {
+    const answer = state.askAnswers?.[question.id] || { selected: [], custom: "" };
+    const custom = String(answer.custom || "").trim();
+    const selected = Array.isArray(answer.selected) ? [...answer.selected] : [];
+    if (!question.multi && !custom && selected.length !== 1) {
+      state.askError = `「${question.question}」还没有选择`;
+      renderAsk(ask);
+      return;
+    }
+    answers.push({
+      id: question.id,
+      selected: custom && !question.multi ? [] : selected,
+      custom: custom || undefined,
+    });
+  }
+  state.askSubmitting = true;
+  state.askError = "";
+  renderAsk(ask);
+  try {
+    await api(`/api/sessions/${encodeURIComponent(name)}/ask`, {
+      method: "POST",
+      body: JSON.stringify({ toolCallId: ask.toolCallId, answers }),
+      timeout: 30_000,
+    });
+    resetAsk();
+    void loadState({ quiet: true });
+  } catch (error) {
+    if (!(error instanceof AuthError)) state.askError = error.message;
+    state.askSubmitting = false;
+    renderAsk(ask);
+  }
+}
+
+async function cancelAsk() {
+  const ask = pendingAsk();
+  const name = state.chatSession;
+  if (!ask || !name || state.askSubmitting) return;
+  state.askSubmitting = true;
+  state.askError = "";
+  renderAsk(ask);
+  try {
+    await api(`/api/sessions/${encodeURIComponent(name)}/ask/cancel`, {
+      method: "POST",
+      body: JSON.stringify({ toolCallId: ask.toolCallId }),
+      timeout: 15_000,
+    });
+    resetAsk();
+    void loadState({ quiet: true });
+  } catch (error) {
+    if (!(error instanceof AuthError)) state.askError = error.message;
+    state.askSubmitting = false;
+    renderAsk(ask);
+  }
+}
+
+function wireAskPanel() {
+  const panel = $("#ask-panel");
+  if (!panel) return;
+  panel.addEventListener("click", (event) => {
+    const option = event.target.closest("button[data-ask-i]");
+    if (option) {
+      chooseAskOption(option.dataset.askQ, Number(option.dataset.askI));
+      return;
+    }
+    if (event.target.closest("[data-ask-cancel]")) {
+      void cancelAsk();
+      return;
+    }
+    if (event.target.closest("[data-ask-submit]")) {
+      void submitAsk();
+    }
+  });
+  panel.addEventListener("input", (event) => {
+    const input = event.target.closest("[data-ask-custom]");
+    if (!input) return;
+    const ask = pendingAsk();
+    if (!ask || state.askSubmitting) return;
+    const answer = state.askAnswers?.[input.dataset.askCustom];
+    if (!answer) return;
+    answer.custom = input.value;
+    const question = ask.questions.find((item) => item.id === input.dataset.askCustom);
+    if (question && !question.multi && input.value.trim()) {
+      answer.selected = [];
+      const container = input.closest(".ask-question");
+      container?.querySelectorAll("button[data-ask-i]").forEach((button) => {
+        button.classList.remove("on");
+        const marker = button.querySelector(".ask-marker");
+        if (marker) marker.textContent = "○";
+      });
+    }
+  });
+}
+
+const IMAGE_MAX_EDGE = 2048;
+const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+const IMAGE_SOURCE_MAX_BYTES = 30 * 1024 * 1024;
+const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+
+function resetChatImage() {
+  if (state.pendingImage?.url?.startsWith("blob:")) {
+    URL.revokeObjectURL(state.pendingImage.url);
+  }
+  state.pendingImage = null;
+  const preview = $("#chat-image-preview");
+  if (preview) preview.classList.add("hidden");
+  const thumb = $("#chat-image-thumb");
+  if (thumb) thumb.removeAttribute("src");
+  const input = $("#chat-image-input");
+  if (input) input.value = "";
+  updateComposerHeight();
+}
+
+function encodeImage(canvas, type) {
+  return new Promise((resolve) => canvas.toBlob(resolve, type, 0.86));
+}
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(reader.error || new Error("image read failed"));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function chooseChatImage(file) {
+  if (!file) return;
+  if (!IMAGE_TYPES.has(file.type)) {
+    toast("只支持 JPEG、PNG、WebP 图片", true);
+    return;
+  }
+  if (file.size > IMAGE_SOURCE_MAX_BYTES) {
+    toast("图片太大，请换一张", true);
+    return;
+  }
+  state.imageProcessing = true;
+  updateComposerState();
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch {
+    state.imageProcessing = false;
+    updateComposerState();
+    toast("图片读取失败，请重试", true);
+    return;
+  }
+  try {
+    const scale = Math.min(1, IMAGE_MAX_EDGE / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("canvas unavailable");
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, width, height);
+    context.drawImage(bitmap, 0, 0, width, height);
+    let blob = await encodeImage(canvas, "image/webp");
+    if (!blob) blob = await encodeImage(canvas, "image/jpeg");
+    if (!blob) throw new Error("image encode failed");
+    if (blob.size > IMAGE_MAX_BYTES) {
+      toast("图片压缩后仍然太大，请换一张", true);
+      return;
+    }
+    const url = await blobToDataUrl(blob);
+    resetChatImage();
+    state.pendingImage = { blob, url };
+    const thumb = $("#chat-image-thumb");
+    if (thumb) thumb.src = url;
+    const preview = $("#chat-image-preview");
+    if (preview) preview.classList.remove("hidden");
+    autoGrowComposer();
+    updateComposerState();
+  } catch {
+    toast("图片处理失败，请换一张", true);
+  } finally {
+    bitmap.close?.();
+    state.imageProcessing = false;
+    updateComposerState();
+  }
+}
+
+async function uploadChatImage(blob, name) {
+  const result = await api(`/api/sessions/${encodeURIComponent(name)}/image`, {
+    method: "POST",
+    headers: { "content-type": blob.type || "image/jpeg" },
+    body: blob,
+    timeout: 60_000,
+  });
+  if (!result?.image?.path) throw new Error("图片上传失败");
+  return result.image;
+}
+
+function composerStatusText() {
+  if (state.imageProcessing) return "正在压缩图片…";
+  if (state.sendPhase === "upload") return "正在上传图片…";
+  if (state.sendPhase === "prompt") return "正在发送提示词…";
+  const session = state.chatSession ? findSession(state.chatSession) : null;
+  if (!session || session.readOnly || state.collabOpen) return "";
+  if (pendingAsk() || session.host?.inputRequired) return "";
+  if (session.host?.busy) return "会话忙，等待当前回合结束…";
+  return "";
+}
+
+function renderComposerStatus() {
+  const status = $("#chat-status");
+  const text = $("#chat-status-text");
+  if (!status || !text) return;
+  const value = composerStatusText();
+  if (text.textContent !== value) text.textContent = value;
+  status.classList.toggle("hidden", !value);
+  updateComposerHeight();
+}
+
 function updateComposerState() {
   const input = $("#chat-input");
   const send = $("#chat-send");
+  const imageButton = $("#chat-image");
   if (!input || !send) return;
   const session = state.chatSession ? findSession(state.chatSession) : null;
-  const waiting = Boolean(session?.host?.inputRequired);
+  const ask = pendingAsk();
+  const waiting = Boolean(session?.host?.inputRequired) || Boolean(ask);
   const visible = Boolean(session) && !session.readOnly && !state.collabOpen;
-  input.placeholder = waiting ? "会话等待确认，请打开 Collab" : "输入提示词…";
-  input.disabled = !visible || waiting;
-  send.disabled = !visible || waiting || state.sendingPrompt || !input.value.trim();
-  send.textContent = state.sendingPrompt ? "…" : "发送";
+  input.placeholder = ask
+    ? "请先回答上方问题"
+    : waiting
+      ? "会话等待确认，请打开 Collab"
+      : "输入提示词…";
+  input.disabled = !visible || waiting || state.sendingPrompt;
+  send.disabled = !visible
+    || waiting
+    || state.sendingPrompt
+    || state.imageProcessing
+    || (!input.value.trim() && !state.pendingImage);
+  send.classList.toggle("sending", Boolean(state.sendingPrompt));
+  if (imageButton) imageButton.disabled = !visible
+    || waiting
+    || state.sendingPrompt
+    || state.imageProcessing;
+  renderComposerStatus();
 }
 
 async function sendChatPrompt() {
@@ -907,18 +1539,30 @@ async function sendChatPrompt() {
   const name = state.chatSession;
   const input = $("#chat-input");
   const text = input.value;
-  if (!text.trim()) return;
+  const image = state.pendingImage;
+  if (!text.trim() && !image) return;
   const session = findSession(name);
   if (!session || session.host?.inputRequired) return;
   state.sendingPrompt = true;
+  state.sendPhase = image ? "upload" : "prompt";
   updateComposerState();
   try {
+    let imagePath = null;
+    if (image) {
+      const uploaded = await uploadChatImage(image.blob, name);
+      imagePath = uploaded.path;
+      if (state.chatSession === name) {
+        state.sendPhase = "prompt";
+        updateComposerState();
+      }
+    }
     await api(`/api/sessions/${encodeURIComponent(name)}/prompt`, {
       method: "POST",
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({ text, ...(imagePath ? { image: imagePath } : {}) }),
       timeout: 20_000,
     });
     if (state.chatSession !== name) return;
+    resetChatImage();
     input.value = "";
     autoGrowComposer();
     state.livePinned = true;
@@ -927,6 +1571,7 @@ async function sendChatPrompt() {
     if (!(error instanceof AuthError) && state.chatSession === name) toast(error.message, true);
   } finally {
     if (state.chatSession === name) {
+      state.sendPhase = "";
       state.sendingPrompt = false;
       updateComposerState();
       input.focus();
@@ -945,6 +1590,8 @@ async function openCollabView() {
   state.collabOpen = true;
   state.chatUrl = null;
   state.chatGeneration = null;
+  resetAsk();
+  resetChatImage();
   const overlay = $("#chat-overlay");
   overlay.classList.add("collab");
   $("#chat-collab").textContent = "实时";
@@ -987,6 +1634,7 @@ function closeCollabView() {
   const session = state.chatSession ? findAnySession(state.chatSession) : null;
   setComposerVisible(Boolean(session) && !session.readOnly);
   if (session && !session.readOnly) autoGrowComposer();
+  syncAsk();
   updateComposerState();
   updateComposerHeight();
   const live = $("#chat-live");
@@ -997,6 +1645,45 @@ function handleChatResize() {
   scheduleChatViewportSync();
   autoGrowComposer();
   updateComposerHeight();
+  updateAskHeight();
+}
+
+function updateChatStop() {
+  const button = $("#chat-stop");
+  if (!button) return;
+  const session = state.chatSession ? findSession(state.chatSession) : null;
+  const visible = Boolean(session && !session.readOnly);
+  button.classList.toggle("hidden", !visible);
+  button.disabled = !visible;
+}
+
+async function stopChatSession() {
+  const name = state.chatSession;
+  if (!name) return;
+  const session = findSession(name);
+  if (!session || session.readOnly) {
+    toast("只能停止手机端启动的 tmux 会话", true);
+    return;
+  }
+  const confirmed = await showConfirm({
+    title: "停止电脑会话",
+    message: "会停止手机启动的 tmux 宿主。\n\n会话历史保留，电脑之后仍可 resume。",
+    confirmText: "停止",
+    tone: "danger",
+  });
+  if (!confirmed) return;
+  const button = $("#chat-stop");
+  if (button) button.disabled = true;
+  try {
+    await api(`/api/sessions/${encodeURIComponent(name)}/stop`, { method: "POST" });
+    closeChat();
+    await loadState({ quiet: true, force: true });
+    toast("已停止电脑上的会话");
+  } catch (error) {
+    if (!(error instanceof AuthError)) toast(error.message, true);
+  } finally {
+    updateChatStop();
+  }
 }
 
 function closeChat() {
@@ -1007,6 +1694,10 @@ function closeChat() {
   state.chatReconnectTimer = null;
   state.collabOpen = false;
   state.sendingPrompt = false;
+  state.imageProcessing = false;
+  state.sendPhase = "";
+  resetAsk();
+  resetChatImage();
   $("#chat-frame").src = "about:blank";
   hideChatConnecting();
   const overlay = $("#chat-overlay");
@@ -1164,7 +1855,43 @@ function closeSettings() {
   $("#settings-overlay").classList.add("hidden");
 }
 
+let confirmResolve = null;
+
+function showConfirm({
+  title = "确认",
+  message = "",
+  confirmText = "确定",
+  tone = "primary",
+} = {}) {
+  if (confirmResolve) {
+    const previous = confirmResolve;
+    confirmResolve = null;
+    previous(false);
+  }
+  $("#confirm-title").textContent = title;
+  $("#confirm-message").textContent = message;
+  const ok = $("#confirm-ok");
+  ok.textContent = confirmText;
+  ok.className = tone === "danger" ? "danger" : "primary";
+  $("#confirm-overlay").classList.remove("hidden");
+  $("#confirm-cancel").focus();
+  return new Promise((resolve) => {
+    confirmResolve = resolve;
+  });
+}
+
+function closeConfirm(value) {
+  const resolve = confirmResolve;
+  confirmResolve = null;
+  $("#confirm-overlay").classList.add("hidden");
+  if (resolve) resolve(value);
+}
+
 function closeTopOverlay() {
+  if (!$("#confirm-overlay").classList.contains("hidden")) {
+    closeConfirm(false);
+    return true;
+  }
   if ($("#chat-drawer").classList.contains("open")) {
     closeDrawer();
     return true;
@@ -1186,6 +1913,7 @@ function saveToken(token) {
     toast("访问令牌不能为空", true);
     return;
   }
+  closeChat();
   localStorage.setItem(TOKEN_KEY, value);
   try {
     if (window.OmpNative && typeof window.OmpNative.setToken === "function") {
@@ -1203,13 +1931,16 @@ function saveToken(token) {
   state.autoStartAttempted = false;
   state.autoStartError = "";
   state.creatingSession = false;
-  closeChat();
+  state.deepseek = null;
+  state.deepseekFetchedAt = 0;
+  state.deepseekError = "";
   setAuthVisible(false);
   showConnecting();
   void loadState({ force: true });
 }
 
 function logout() {
+  closeChat();
   localStorage.removeItem(TOKEN_KEY);
   try {
     if (window.OmpNative && typeof window.OmpNative.setToken === "function") {
@@ -1227,7 +1958,9 @@ function logout() {
   state.autoStartAttempted = false;
   state.autoStartError = "";
   state.creatingSession = false;
-  closeChat();
+  state.deepseek = null;
+  state.deepseekFetchedAt = 0;
+  state.deepseekError = "";
   closeSettings();
   setAuthVisible(true);
 }
@@ -1238,6 +1971,7 @@ function refresh() {
     state.autoStartError = "";
   }
   void loadState({ force: true });
+  void loadDeepSeek({ force: true });
 }
 
 function wireDrawerGesture() {
@@ -1326,10 +2060,39 @@ function wireEvents() {
     }
     closeChat();
   });
+  $("#chat-stop")?.addEventListener("click", () => {
+    void stopChatSession();
+  });
+  $("#confirm-cancel").addEventListener("click", () => closeConfirm(false));
+  $("#confirm-ok").addEventListener("click", () => closeConfirm(true));
+  $("#confirm-overlay").addEventListener("click", (event) => {
+    if (event.target.id === "confirm-overlay") closeConfirm(false);
+  });
   $("#chat-composer").addEventListener("submit", (event) => {
     event.preventDefault();
     void sendChatPrompt();
   });
+  const imageButton = $("#chat-image");
+  if (imageButton) {
+    imageButton.addEventListener("click", () => {
+      $("#chat-image-input")?.click();
+    });
+  }
+  const imageInput = $("#chat-image-input");
+  if (imageInput) {
+    imageInput.addEventListener("change", (event) => {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (file) void chooseChatImage(file);
+    });
+  }
+  const imageRemove = $("#chat-image-remove");
+  if (imageRemove) {
+    imageRemove.addEventListener("click", () => {
+      resetChatImage();
+      updateComposerState();
+    });
+  }
   $("#chat-input").addEventListener("input", () => {
     autoGrowComposer();
     updateComposerState();
@@ -1364,6 +2127,7 @@ function wireEvents() {
   });
 
   wireDrawerGesture();
+  wireAskPanel();
 
   window.addEventListener("resize", handleChatResize);
   window.addEventListener("orientationchange", () => {

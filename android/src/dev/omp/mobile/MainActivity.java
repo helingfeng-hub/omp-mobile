@@ -3,6 +3,7 @@ package dev.omp.mobile;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -24,6 +25,7 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.webkit.WebChromeClient;
 import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
 import android.webkit.JsResult;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -57,11 +59,13 @@ public class MainActivity extends Activity {
     private static final String ACCENT = "#7c9cff";
     private static final long SPLASH_MIN_MS = 1800;
     private static final long SPLASH_MAX_MS = 3000;
+    private static final int REQUEST_FILE_CHOOSER = 1001;
 
     public static volatile boolean visible;
     public static volatile long backgroundAt;
 
     private WebView webView;
+    private ValueCallback<Uri[]> filePathCallback;
     private SharedPreferences prefs;
     private View appRoot;
     private WebView appWebView;
@@ -134,7 +138,7 @@ public class MainActivity extends Activity {
         content.addView(title);
 
         TextView intro = label(
-            "连接电脑上的 omp bridge。手机和电脑先加入同一个 Tailscale 网络，再填入 bridge 的 HTTPS 地址。",
+            "连接电脑上的 omp bridge。手机通过带域名和受信任证书的 HTTPS 地址访问云端入口，再填入 bridge 的地址。",
             14, MUTED);
         LinearLayout.LayoutParams introParams = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -150,7 +154,7 @@ public class MainActivity extends Activity {
         EditText input = new EditText(this);
         input.setSingleLine(true);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        input.setHint("https://your-host.tailnet.ts.net/");
+        input.setHint("https://ompmobile.example.cn/");
         input.setText(current);
         input.setTextColor(Color.parseColor(TEXT));
         input.setHintTextColor(Color.parseColor(MUTED));
@@ -205,7 +209,7 @@ public class MainActivity extends Activity {
         content.addView(keepAlive, keepAliveParams);
 
         TextView note = label(
-            "不要把这个端口映射到公网。bridge 应只监听 127.0.0.1，并通过 Tailscale Serve 暴露。\n\n进入后可在右上角设置中重新配置连接。",
+            "公网入口只放在云端 Nginx 的 443，由 frp 转发。bridge 应只监听 127.0.0.1，不要把 8787 映射到公网。\n\n进入后可在右上角设置中重新配置连接。",
             12, MUTED);
         LinearLayout.LayoutParams noteParams = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -242,7 +246,7 @@ public class MainActivity extends Activity {
     private void returnToMain(EditText input) {
         String normalized = normalizeUrl(input.getText() == null ? "" : input.getText().toString());
         if (normalized == null) {
-            Toast.makeText(this, "请输入有效的 https:// 地址（Tailscale Serve）", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "请输入有效的 http:// 或 https:// 地址", Toast.LENGTH_SHORT).show();
             return;
         }
         String saved = prefs.getString(KEY_URL, "");
@@ -273,11 +277,11 @@ public class MainActivity extends Activity {
     private String normalizeUrl(String raw) {
         String value = raw == null ? "" : raw.trim();
         if (value.isEmpty()) return null;
-        if (!value.contains("://")) value = "https://" + value;
+        if (!value.contains("://")) value = "http://" + value;
         try {
             URI uri = URI.create(value);
             String scheme = uri.getScheme();
-            if (scheme == null || !scheme.equalsIgnoreCase("https")) return null;
+            if (scheme == null || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))) return null;
             if (uri.getHost() == null || uri.getHost().isEmpty()) return null;
             return value;
         } catch (IllegalArgumentException error) {
@@ -334,6 +338,36 @@ public class MainActivity extends Activity {
                     .setNegativeButton("取消", (dialog, which) -> result.cancel())
                     .setOnCancelListener(dialog -> result.cancel())
                     .show();
+                return true;
+            }
+
+            @Override
+            public boolean onShowFileChooser(
+                WebView web,
+                ValueCallback<Uri[]> callback,
+                WebChromeClient.FileChooserParams params
+            ) {
+                if (callback == null) return false;
+                if (filePathCallback != null) {
+                    filePathCallback.onReceiveValue(null);
+                }
+                filePathCallback = callback;
+                Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("image/*");
+                intent.putExtra(
+                    Intent.EXTRA_MIME_TYPES,
+                    new String[]{"image/jpeg", "image/png", "image/webp"}
+                );
+                try {
+                    startActivityForResult(
+                        Intent.createChooser(intent, "选择图片"),
+                        REQUEST_FILE_CHOOSER
+                    );
+                } catch (Exception error) {
+                    filePathCallback = null;
+                    return false;
+                }
                 return true;
             }
         });
@@ -666,6 +700,30 @@ public class MainActivity extends Activity {
                 webView.evaluateJavascript(script, null);
             }
         }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQUEST_FILE_CHOOSER) {
+            if (filePathCallback != null) {
+                Uri[] result = null;
+                if (resultCode == RESULT_OK && data != null) {
+                    ClipData clipData = data.getClipData();
+                    if (clipData != null) {
+                        result = new Uri[clipData.getItemCount()];
+                        for (int index = 0; index < clipData.getItemCount(); index += 1) {
+                            result[index] = clipData.getItemAt(index).getUri();
+                        }
+                    } else if (data.getData() != null) {
+                        result = new Uri[]{data.getData()};
+                    }
+                }
+                filePathCallback.onReceiveValue(result);
+                filePathCallback = null;
+            }
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
     }
 
     @Override

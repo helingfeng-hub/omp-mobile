@@ -23,7 +23,7 @@ console.log(`token:     ${config.tokenCreated ? config.token : `stored in ${conf
 if (config.tokenCreated) {
   console.log("The token is shown once; the client stores it locally.");
 }
-console.log("Expose this loopback port with Tailscale Serve; do not port-forward it.");
+console.log("Expose this loopback port through a reverse proxy and frp; do not port-forward 8787 directly.");
 
 let stopping = false;
 const shutdown = async (signal) => {

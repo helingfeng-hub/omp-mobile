@@ -25,7 +25,7 @@ import java.nio.charset.StandardCharsets;
 
 public class ConnectionService extends Service {
     private static final String CHANNEL_ID = "omp-connection";
-    private static final String COMPLETE_CHANNEL_ID = "omp-complete";
+    private static final String MESSAGE_CHANNEL_ID = "omp-message-v2";
     private static final int NOTIFICATION_ID = 0x0f11;
     private static final int COMPLETE_NOTIFICATION_ID = 0x0f12;
     private static final String ACTION_STOP = "dev.omp.mobile.STOP_CONNECTION";
@@ -35,8 +35,8 @@ public class ConnectionService extends Service {
     private static final String KEY_TOKEN = "bridge-token";
     private static final String KEY_SESSION = "current-session";
     private static final String KEY_LAST_NOTIFIED = "last-notified";
-    private static final long POLL_MS = 4000L;
-    private static final long STABLE_MS = 4000L;
+    private static final long POLL_MS = 2000L;
+    private static final long STABLE_MS = 1500L;
     private static final int CONNECT_TIMEOUT_MS = 8000;
     private static final int READ_TIMEOUT_MS = 12000;
 
@@ -169,13 +169,15 @@ public class ConnectionService extends Service {
         connection.setRequestProperty("Authorization", "Bearer " + token);
         connection.setRequestProperty("Accept", "application/json");
         connection.setRequestProperty("User-Agent", "omp-mobile-monitor");
+        BridgeTls.apply(connection);
         try {
             if (connection.getResponseCode() != HttpURLConnection.HTTP_OK) return;
             JSONObject data;
             try (InputStream input = connection.getInputStream()) {
                 data = new JSONObject(readString(input));
             }
-            JSONObject last = data.optJSONObject("last");
+            JSONObject last = data.optJSONObject("lastAssistant");
+            if (last == null) last = data.optJSONObject("last");
             if (last == null) {
                 pendingSig = "";
                 return;
@@ -244,7 +246,7 @@ public class ConnectionService extends Service {
 
         Notification.Builder builder;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            builder = new Notification.Builder(this, COMPLETE_CHANNEL_ID);
+            builder = new Notification.Builder(this, MESSAGE_CHANNEL_ID);
         } else {
             builder = new Notification.Builder(this);
         }
@@ -256,6 +258,9 @@ public class ConnectionService extends Service {
             .setAutoCancel(true)
             .setContentIntent(openIntent)
             .setCategory(Notification.CATEGORY_MESSAGE)
+            .setPriority(Notification.PRIORITY_HIGH)
+            .setDefaults(0)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setWhen(System.currentTimeMillis())
             .setShowWhen(true);
 
@@ -281,14 +286,17 @@ public class ConnectionService extends Service {
         channel.setShowBadge(false);
         manager.createNotificationChannel(channel);
 
-        NotificationChannel complete = new NotificationChannel(
-            COMPLETE_CHANNEL_ID,
-            "omp 会话完成",
+        NotificationChannel messages = new NotificationChannel(
+            MESSAGE_CHANNEL_ID,
+            "omp 会话消息",
             NotificationManager.IMPORTANCE_HIGH
         );
-        complete.setDescription("会话输出完成后提醒");
-        complete.setShowBadge(true);
-        manager.createNotificationChannel(complete);
+        messages.setDescription("会话回复完成后的消息提醒");
+        messages.setShowBadge(true);
+        messages.setSound(null, null);
+        messages.enableVibration(false);
+        messages.enableLights(false);
+        manager.createNotificationChannel(messages);
     }
 
     private Notification buildNotification() {

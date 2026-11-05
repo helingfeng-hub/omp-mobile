@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import http from "node:http";
+import net from "node:net";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -233,6 +235,124 @@ test("state and live expose read-only workstation sessions", async () => {
     assert.equal(live.items[0].text, "只读输出");
   } finally {
     await app.stop();
+    fs.rmSync(stateDir, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("stop closes idle keep-alive connections", async () => {
+  const { config, stateDir, root } = temporaryConfig();
+  const adapter = fakeAdapter(config);
+  const app = await createServer(config, { adapter });
+  const addr = await app.start();
+  const agent = new http.Agent({ keepAlive: true });
+  try {
+    await new Promise((resolve, reject) => {
+      const request = http.get(
+        {
+          host: "127.0.0.1",
+          port: addr.port,
+          path: "/healthz",
+          agent,
+        },
+        (response) => {
+          response.resume();
+          response.on("end", resolve);
+        },
+      );
+      request.on("error", reject);
+    });
+
+    const started = Date.now();
+    const stopPromise = app.stop();
+    const outcome = await Promise.race([
+      stopPromise.then(() => "stopped"),
+      new Promise((resolve) => setTimeout(() => resolve("timeout"), 500)),
+    ]);
+    if (outcome === "timeout") {
+      agent.destroy();
+      await stopPromise;
+    }
+    assert.equal(outcome, "stopped");
+    assert.ok(Date.now() - started < 500, "stop should not wait for idle sockets");
+  } finally {
+    agent.destroy();
+    fs.rmSync(stateDir, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("DeepSeek endpoint exposes balance and today usage", async () => {
+  const { config, stateDir, root } = temporaryConfig();
+  const adapter = fakeAdapter(config);
+  const snapshots = [];
+  const deepseek = {
+    async snapshot(options = {}) {
+      snapshots.push(options);
+      return {
+        ok: true,
+        balance: {
+          available: true,
+          infos: [],
+          primary: { currency: "CNY", total: "319.83", granted: "0.00", toppedUp: "319.83" },
+        },
+        balanceError: null,
+        usage: { date: "2026-10-30", calls: 2, sessions: 1, totalTokens: 123, costUsd: 0.01 },
+        usageError: null,
+        updatedAt: 1793337000000,
+      };
+    },
+  };
+  const app = await createServer(config, { adapter, deepseek });
+  const addr = await app.start();
+  const base = `http://127.0.0.1:${addr.port}`;
+  const headers = { authorization: "Bearer test-token" };
+  try {
+    const unauthorized = await fetch(`${base}/api/deepseek`);
+    assert.equal(unauthorized.status, 401);
+
+    const response = await fetch(`${base}/api/deepseek`, { headers });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.balance.primary.total, "319.83");
+    assert.equal(body.usage.totalTokens, 123);
+    assert.deepEqual(snapshots[0], { force: false });
+
+    const refreshed = await fetch(`${base}/api/deepseek?refresh=1`, { headers });
+    assert.equal(refreshed.status, 200);
+    assert.deepEqual(snapshots[1], { force: true });
+  } finally {
+    await app.stop();
+    fs.rmSync(stateDir, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("stop does not wait forever on a silent socket", async () => {
+  const { config, stateDir, root } = temporaryConfig();
+  const adapter = fakeAdapter(config);
+  const app = await createServer(config, { adapter });
+  const addr = await app.start();
+  const socket = net.connect(addr.port, "127.0.0.1");
+  try {
+    await new Promise((resolve, reject) => {
+      socket.once("connect", resolve);
+      socket.once("error", reject);
+    });
+    const started = Date.now();
+    const stopPromise = app.stop();
+    const outcome = await Promise.race([
+      stopPromise.then(() => "stopped"),
+      new Promise((resolve) => setTimeout(() => resolve("timeout"), 6000)),
+    ]);
+    if (outcome === "timeout") {
+      socket.destroy();
+      await stopPromise;
+    }
+    assert.equal(outcome, "stopped");
+    assert.ok(Date.now() - started < 6000, "stop should bound silent sockets");
+  } finally {
+    socket.destroy();
     fs.rmSync(stateDir, { recursive: true, force: true });
     fs.rmSync(root, { recursive: true, force: true });
   }

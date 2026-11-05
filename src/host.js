@@ -106,6 +106,14 @@ class BaseAdapter {
   async sendPrompt() {
     throw new AppError("prompt is not supported by this adapter", 501, "prompt_unsupported");
   }
+
+  async sendKeys() {
+    throw new AppError("ask is not supported by this adapter", 501, "ask_unsupported");
+  }
+
+  async pasteText() {
+    throw new AppError("ask is not supported by this adapter", 501, "ask_unsupported");
+  }
 }
 
 class LinuxAdapter extends BaseAdapter {
@@ -218,7 +226,41 @@ class LinuxAdapter extends BaseAdapter {
     return result.code === 0;
   }
 
-  async sendPrompt(name, text) {
+  async captureVisible(name) {
+    const result = await run(
+      this.config.tmuxBin,
+      ["capture-pane", "-p", "-t", name],
+      { timeout: 10_000 },
+    );
+    if (result.code !== 0) {
+      throw new AppError(
+        `could not read tmux output: ${result.stderr.trim() || result.code}`,
+        404,
+        "tmux_capture_failed",
+      );
+    }
+    return result.stdout;
+  }
+
+  async sendKeys(name, keys) {
+    const list = (Array.isArray(keys) ? keys : [keys]).map((key) => String(key)).filter(Boolean);
+    if (list.length === 0) return { sent: true };
+    const result = await run(
+      this.config.tmuxBin,
+      ["send-keys", "-t", name, ...list],
+      { timeout: 10_000 },
+    );
+    if (result.code !== 0) {
+      throw new AppError(
+        `could not send keys: ${(result.stderr || result.stdout).trim() || result.code}`,
+        500,
+        "tmux_keys_failed",
+      );
+    }
+    return { sent: true };
+  }
+
+  async pasteText(name, text) {
     const buffer = `omp-mobile-${process.pid}-${Date.now()}`;
     const value = String(text ?? "");
     const set = await run(
@@ -228,7 +270,7 @@ class LinuxAdapter extends BaseAdapter {
     );
     if (set.code !== 0) {
       throw new AppError(
-        `could not stage prompt: ${(set.stderr || set.stdout).trim() || set.code}`,
+        `could not stage text: ${(set.stderr || set.stdout).trim() || set.code}`,
         500,
         "prompt_stage_failed",
       );
@@ -241,27 +283,22 @@ class LinuxAdapter extends BaseAdapter {
       );
       if (paste.code !== 0) {
         throw new AppError(
-          `could not paste prompt: ${(paste.stderr || paste.stdout).trim() || paste.code}`,
+          `could not paste text: ${(paste.stderr || paste.stdout).trim() || paste.code}`,
           500,
           "prompt_paste_failed",
-        );
-      }
-      const enter = await run(
-        this.config.tmuxBin,
-        ["send-keys", "-t", name, "Enter"],
-        { timeout: 10_000 },
-      );
-      if (enter.code !== 0) {
-        throw new AppError(
-          `could not submit prompt: ${(enter.stderr || enter.stdout).trim() || enter.code}`,
-          500,
-          "prompt_submit_failed",
         );
       }
       return { sent: true };
     } finally {
       await run(this.config.tmuxBin, ["delete-buffer", "-b", buffer], { timeout: 5_000 });
     }
+  }
+
+  async sendPrompt(name, text, image) {
+    const prompt = image ? `${text}\n@${image}` : text;
+    await this.pasteText(name, prompt);
+    await this.sendKeys(name, ["Enter"]);
+    return { sent: true };
   }
 
   spawnTerminal({ session, cwd, cols, rows }) {
@@ -412,7 +449,39 @@ class WslAdapter extends BaseAdapter {
     return result.code === 0;
   }
 
-  async sendPrompt(name, text) {
+  async captureVisible(name) {
+    const result = await this.runWsl(
+      [this.config.tmuxBin, "capture-pane", "-p", "-t", name],
+      { timeout: 15_000 },
+    );
+    if (result.code !== 0) {
+      throw new AppError(
+        `could not read WSL tmux output: ${result.stderr.trim() || result.code}`,
+        404,
+        "tmux_capture_failed",
+      );
+    }
+    return result.stdout;
+  }
+
+  async sendKeys(name, keys) {
+    const list = (Array.isArray(keys) ? keys : [keys]).map((key) => String(key)).filter(Boolean);
+    if (list.length === 0) return { sent: true };
+    const result = await this.runWsl(
+      [this.config.tmuxBin, "send-keys", "-t", name, ...list],
+      { timeout: 15_000 },
+    );
+    if (result.code !== 0) {
+      throw new AppError(
+        `could not send keys in WSL: ${(result.stderr || result.stdout).trim() || result.code}`,
+        500,
+        "tmux_keys_failed",
+      );
+    }
+    return { sent: true };
+  }
+
+  async pasteText(name, text) {
     const buffer = `omp-mobile-${process.pid}-${Date.now()}`;
     const value = String(text ?? "");
     const set = await this.runWsl(
@@ -421,7 +490,7 @@ class WslAdapter extends BaseAdapter {
     );
     if (set.code !== 0) {
       throw new AppError(
-        `could not stage prompt in WSL: ${(set.stderr || set.stdout).trim() || set.code}`,
+        `could not stage text in WSL: ${(set.stderr || set.stdout).trim() || set.code}`,
         500,
         "prompt_stage_failed",
       );
@@ -433,26 +502,26 @@ class WslAdapter extends BaseAdapter {
       );
       if (paste.code !== 0) {
         throw new AppError(
-          `could not paste prompt in WSL: ${(paste.stderr || paste.stdout).trim() || paste.code}`,
+          `could not paste text in WSL: ${(paste.stderr || paste.stdout).trim() || paste.code}`,
           500,
           "prompt_paste_failed",
-        );
-      }
-      const enter = await this.runWsl(
-        [this.config.tmuxBin, "send-keys", "-t", name, "Enter"],
-        { timeout: 15_000 },
-      );
-      if (enter.code !== 0) {
-        throw new AppError(
-          `could not submit prompt in WSL: ${(enter.stderr || enter.stdout).trim() || enter.code}`,
-          500,
-          "prompt_submit_failed",
         );
       }
       return { sent: true };
     } finally {
       await this.runWsl([this.config.tmuxBin, "delete-buffer", "-b", buffer], { timeout: 10_000 });
     }
+  }
+
+  async sendPrompt(name, text, image) {
+    let prompt = text;
+    if (image) {
+      const runtime = await this.toRuntimePath(image);
+      prompt = `${text}\n@${runtime}`;
+    }
+    await this.pasteText(name, prompt);
+    await this.sendKeys(name, ["Enter"]);
+    return { sent: true };
   }
 
   spawnTerminal({ session, cwd, cols, rows }) {

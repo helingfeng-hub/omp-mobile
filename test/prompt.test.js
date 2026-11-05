@@ -130,6 +130,29 @@ test("Linux prompt uses bracketed paste before Enter", async () => {
   }
 });
 
+test("Linux prompt appends an image mention", async () => {
+  const env = setup();
+  const log = path.join(env.stateDir, "tmux-image.log");
+  const tmuxBin = path.join(env.stateDir, "tmux-image");
+  fs.writeFileSync(
+    tmuxBin,
+    `#!/bin/bash\nprintf '%q ' "$@" >> ${JSON.stringify(log)}\nprintf '\\n' >> ${JSON.stringify(log)}\n`,
+    { mode: 0o755 },
+  );
+  const adapter = new LinuxAdapter({ ...env.config, tmuxBin });
+  try {
+    await adapter.sendPrompt("omp-test", "看看这个", "/tmp/pic.png");
+    const calls = fs.readFileSync(log, "utf8").trim().split("\n");
+    const setLine = calls.find((line) => /set-buffer/.test(line));
+    assert.ok(setLine, "set-buffer is called");
+    assert.match(setLine, /看看这个/);
+    assert.match(setLine, /@\/tmp\/pic\.png/);
+    assert.ok(calls.some((line) => /send-keys/.test(line) && /Enter/.test(line)));
+  } finally {
+    cleanup(env);
+  }
+});
+
 test("POST prompt route delegates to the manager", async () => {
   const env = setup();
   let received = null;

@@ -62,3 +62,23 @@ test("WSL adapter rejects paths outside roots before touching WSL", async () => 
   await assert.rejects(() => adapter.validateCwd("/etc"), /outside allowed roots/);
   assert.equal(adapter.calls.length, 0);
 });
+
+test("WSL prompt converts an image path before pasting", async () => {
+  const adapter = fakeAdapter();
+  adapter.runWsl = async (args) => {
+    adapter.calls.push(args);
+    if (args[0] === "wslpath") {
+      const converted = String(args[2]).endsWith(".png")
+        ? "/mnt/c/state/pic.png\n"
+        : "/mnt/c/state/overlay.yml\n";
+      return { code: 0, stdout: converted, stderr: "" };
+    }
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  await adapter.sendPrompt("omp-test", "看看这个", "C:\\state\\pic.png");
+  const set = adapter.calls.find((args) => args[0] === "tmux" && args[1] === "set-buffer");
+  assert.ok(set, "set-buffer is called");
+  const value = set[set.length - 1];
+  assert.match(value, /看看这个/);
+  assert.match(value, /@\/mnt\/c\/state\/pic\.png/);
+});

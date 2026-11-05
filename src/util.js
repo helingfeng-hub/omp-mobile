@@ -71,7 +71,7 @@ export function jsonResponse(res, status, value) {
   res.end(body);
 }
 
-export function readBody(req, limit = 64 * 1024) {
+export function readBuffer(req, limit = 64 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
@@ -79,26 +79,32 @@ export function readBody(req, limit = 64 * 1024) {
     const fail = (err) => {
       if (done) return;
       done = true;
+      req.off("data", onData);
       reject(err);
     };
-    req.on("data", (chunk) => {
+    const onData = (chunk) => {
       if (done) return;
       size += chunk.length;
       if (size > limit) {
         fail(new AppError("request body too large", 413, "body_too_large"));
-        req.destroy();
+        req.resume();
         return;
       }
       chunks.push(chunk);
-    });
+    };
+    req.on("data", onData);
     req.on("end", () => {
       if (done) return;
       done = true;
-      if (chunks.length === 0) return resolve("");
-      resolve(Buffer.concat(chunks).toString("utf8"));
+      resolve(Buffer.concat(chunks));
     });
     req.on("error", fail);
   });
+}
+
+export async function readBody(req, limit = 64 * 1024) {
+  const buffer = await readBuffer(req, limit);
+  return buffer.toString("utf8");
 }
 
 export async function readJsonBody(req, limit) {

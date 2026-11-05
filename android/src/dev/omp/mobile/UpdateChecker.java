@@ -139,6 +139,7 @@ final class UpdateChecker {
         connection.setRequestProperty("Cache-Control", "no-cache, no-store, max-age=0");
         connection.setRequestProperty("Pragma", "no-cache");
         connection.setRequestProperty("User-Agent", "omp-mobile-updater");
+        BridgeTls.apply(connection);
         try {
             int status = connection.getResponseCode();
             if (status != HttpURLConnection.HTTP_OK) {

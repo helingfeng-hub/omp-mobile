@@ -3,10 +3,11 @@ import http from "node:http";
 import path from "node:path";
 import { WebSocketServer } from "ws";
 import { createAuth } from "./auth.js";
+import { createDeepSeek } from "./deepseek.js";
 import { createAdapter } from "./host.js";
 import { SessionManager, pickActiveSession } from "./sessions.js";
 import { attachTerminal, TerminalTickets } from "./terminal.js";
-import { AppError, mimeType, readJsonBody } from "./util.js";
+import { AppError, mimeType, readBuffer, readJsonBody } from "./util.js";
 
 function securityHeaders(res) {
   res.setHeader("x-content-type-options", "nosniff");
@@ -94,6 +95,12 @@ export async function createServer(config, deps = {}) {
   const auth = createAuth(config.token);
   const adapter = deps.adapter ?? (await createAdapter(config));
   const manager = deps.manager ?? new SessionManager(config, adapter);
+  const deepseek = deps.deepseek ?? createDeepSeek({
+    apiKey: config.deepseekApiKey,
+    baseUrl: config.deepseekBaseUrl,
+    sessionDir: config.sessionDir,
+    usdCnyRate: config.usdCnyRate,
+  });
   const tickets = new TerminalTickets();
   const seenClients = new Set();
   let healthCache = { at: 0, value: null };
@@ -185,6 +192,11 @@ export async function createServer(config, deps = {}) {
         });
       }
 
+      if (req.method === "GET" && pathname === "/api/deepseek") {
+        const force = url.searchParams.get("refresh") === "1";
+        return sendJson(res, 200, await deepseek.snapshot({ force }));
+      }
+
       if (req.method === "GET" && pathname === "/api/live") {
         let name = url.searchParams.get("session");
         if (!name) {
@@ -215,6 +227,35 @@ export async function createServer(config, deps = {}) {
         return sendJson(res, 201, { ok: true, session });
       }
 
+      const askMatch = /^\/api\/sessions\/([^/]+)\/ask(?:\/(cancel))?$/.exec(pathname);
+      if (askMatch) {
+        const name = decodeURIComponent(askMatch[1]);
+        const action = askMatch[2] ?? null;
+        if (req.method === "POST" && !action) {
+          const body = await readJsonBody(req, config.maxBodyBytes);
+          return sendJson(res, 200, { ok: true, ...(await manager.answerAsk(name, body)) });
+        }
+        if (req.method === "POST" && action === "cancel") {
+          const body = await readJsonBody(req, config.maxBodyBytes);
+          return sendJson(res, 200, { ok: true, ...(await manager.cancelAsk(name, body)) });
+        }
+      }
+
+      const imageMatch = /^\/api\/sessions\/([^/]+)\/image$/.exec(pathname);
+      if (imageMatch && req.method === "POST") {
+        const name = decodeURIComponent(imageMatch[1]);
+        const contentType = String(req.headers["content-type"] || "")
+          .split(";")[0]
+          .trim()
+          .toLowerCase();
+        if (!contentType.startsWith("image/")) {
+          throw new AppError("content-type must be an image", 415, "image_content_type");
+        }
+        const buffer = await readBuffer(req, config.maxUploadBytes);
+        const image = await manager.uploadImage(name, buffer, contentType);
+        return sendJson(res, 201, { ok: true, image });
+      }
+
       const sessionMatch = /^\/api\/sessions\/([^/]+)(?:\/(link|output|stop|status|prompt))?$/.exec(pathname);
       if (sessionMatch) {
         const name = decodeURIComponent(sessionMatch[1]);
@@ -228,7 +269,7 @@ export async function createServer(config, deps = {}) {
         }
         if (req.method === "POST" && action === "prompt") {
           const body = await readJsonBody(req, config.maxBodyBytes);
-          return sendJson(res, 200, { ok: true, ...(await manager.prompt(name, body.text)) });
+          return sendJson(res, 200, { ok: true, ...(await manager.prompt(name, body.text, body.image)) });
         }
         if (req.method === "GET" && action === "link") {
           const access = url.searchParams.get("access") === "view" ? "view" : "control";
@@ -332,7 +373,14 @@ export async function createServer(config, deps = {}) {
       }
     }
     await new Promise((resolve) => wss.close(resolve));
-    await new Promise((resolve) => server.close(resolve));
+    server.closeIdleConnections();
+    const force = setTimeout(() => server.closeAllConnections(), 5_000);
+    force.unref?.();
+    try {
+      await new Promise((resolve) => server.close(resolve));
+    } finally {
+      clearTimeout(force);
+    }
   }
 
   return {

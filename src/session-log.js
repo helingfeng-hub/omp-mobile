@@ -131,6 +131,49 @@ function toolArgs(value) {
   }
 }
 
+const ASK_QUESTION_LIMIT = 12;
+const ASK_OPTION_LIMIT = 24;
+const ASK_TEXT_LIMIT = 2000;
+
+function askText(value) {
+  return truncate(String(value ?? "").replace(/\r\n?/g, "\n").trim(), ASK_TEXT_LIMIT);
+}
+
+function askQuestions(arguments_) {
+  let args = arguments_;
+  if (typeof args === "string") {
+    try {
+      args = JSON.parse(args);
+    } catch {
+      return null;
+    }
+  }
+  const raw = Array.isArray(args?.questions) ? args.questions : null;
+  if (!raw || raw.length === 0) return null;
+  const questions = [];
+  for (const item of raw.slice(0, ASK_QUESTION_LIMIT)) {
+    if (!item || typeof item !== "object") continue;
+    const id = askText(item.id);
+    const question = askText(item.question);
+    if (!id || !question) continue;
+    const options = [];
+    for (const option of Array.isArray(item.options) ? item.options.slice(0, ASK_OPTION_LIMIT) : []) {
+      if (!option || typeof option !== "object") continue;
+      const label = askText(option.label);
+      if (!label) continue;
+      const entry = { label };
+      if (option.description) entry.description = askText(option.description);
+      options.push(entry);
+    }
+    const normalized = { id, question, options };
+    if (item.header) normalized.header = askText(item.header);
+    if (item.multi === true) normalized.multi = true;
+    if (Number.isInteger(item.recommended)) normalized.recommended = item.recommended;
+    questions.push(normalized);
+  }
+  return questions.length > 0 ? questions : null;
+}
+
 function pushItem(state, item) {
   state.items.push(item);
   if (state.items.length > MAX_ITEMS) {
@@ -142,6 +185,11 @@ function ingestMessage(state, event) {
   const message = event?.message;
   if (!message || typeof message !== "object") return;
   const content = Array.isArray(message.content) ? message.content : [];
+  if (message.role === "toolResult") {
+    const toolCallId = String(message.toolCallId || "");
+    if (toolCallId) state.asks.delete(toolCallId);
+    return;
+  }
   if (message.role === "user") {
     const texts = content
       .filter((block) => block?.type === "text" && block.text)
@@ -164,6 +212,17 @@ function ingestMessage(state, event) {
   for (const block of content) {
     if (block?.type === "text" && block.text) texts.push(String(block.text));
     if (block?.type === "thinking" && block.thinking) thinking.push(String(block.thinking));
+    if (block?.type === "toolCall" && block.name === "ask" && block.id) {
+      const questions = askQuestions(block.arguments);
+      if (questions) {
+        const toolCallId = String(block.id);
+        state.asks.set(toolCallId, {
+          toolCallId,
+          questions,
+          at: Date.parse(event.timestamp) || Date.now(),
+        });
+      }
+    }
   }
   if (texts.length > 0 || thinking.length > 0) {
     pushItem(state, {
@@ -339,6 +398,7 @@ export function createSessionLog(dir) {
         usage: null,
         id: null,
         parent: null,
+        asks: new Map(),
         version: "",
       };
       states.set(file, state);
@@ -359,6 +419,7 @@ export function createSessionLog(dir) {
       state.usage = null;
       state.id = null;
       state.parent = null;
+      state.asks.clear();
     }
     if (stat.size > state.offset) {
       const length = stat.size - state.offset;
@@ -384,7 +445,8 @@ export function createSessionLog(dir) {
         ingest(state, event);
       }
     }
-    state.version = `${state.offset}:${state.items.length}:${state.items.at(-1)?.id ?? ""}`;
+    const pendingAsk = [...state.asks.values()].sort((a, b) => b.at - a.at)[0] ?? null;
+    state.version = `${state.offset}:${state.items.length}:${state.items.at(-1)?.id ?? ""}:${pendingAsk?.toolCallId ?? ""}`;
     return {
       file: path.basename(file),
       title: state.title,
@@ -392,6 +454,7 @@ export function createSessionLog(dir) {
       context: state.context,
       usage: state.usage,
       items: state.items,
+      pendingAsk,
       updatedAt: stat.mtimeMs,
       version: state.version,
     };

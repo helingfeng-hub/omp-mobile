@@ -2,7 +2,7 @@
 
 感谢关注 omp mobile，报告问题、提出功能建议、改进文档与测试、提交代码都欢迎。
 
-omp mobile 是 omp 的远程 Android 与 PWA 控制面板，bridge 跑在你自己电脑上，手机通过 Tailscale 私有网络连接。参与前请读完本指南，它说明开发环境、提交消息、Issue 与 PR 的写法。技术讨论就事论事，对事不对人。提交即表示你同意以 MIT 许可（与仓库一致）授权你的贡献。
+omp mobile 是 omp 的远程 Android 与 PWA 控制面板，bridge 跑在你自己电脑上，手机通过带域名和受信任证书的 HTTPS 入口连接，云端 Nginx 终止 TLS，frp 转发到 bridge。参与前请读完本指南，它说明开发环境、提交消息、Issue 与 PR 的写法。技术讨论就事论事，对事不对人。提交即表示你同意以 MIT 许可（与仓库一致）授权你的贡献。
 
 ## 开发环境
 

@@ -307,9 +307,11 @@ loginctl enable-linger "$USER"      # 注销后继续运行
 
 ```bash
 ANDROID_HOME=/path/to/android-sdk \
-VERSION="2.0.0" VERSION_NAME="2.0.0" VERSION_CODE=23 \
+VERSION="0.2.0" VERSION_NAME="0.2.0" VERSION_CODE=25 \
 ./scripts/build-android.sh
 ```
+
+版本号按 0.1.0、0.2.0 的顺序递增，只有出现不兼容变化才升到 1.0.0。`VERSION_CODE` 必须大于手机上已安装包的版本码，否则安装器会拒绝升级。仓库当前保留的通用包是按 3.0.0 构建的 `public/omp-mobile-3.0.0.apk`，下一次发版用上面的参数重建后替换。
 
 个人包（内嵌地址和 token，**不要提交或分享**）：
 

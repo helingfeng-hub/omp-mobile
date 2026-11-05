@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { normalizeRoots, randomToken } from "./util.js";
 
-export const VERSION = "2.0.0";
+export const VERSION = "0.2.0";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const PUBLIC_DIR = path.resolve(HERE, "..", "public");
 

@@ -61,16 +61,6 @@ export function parseJson(text) {
   }
 }
 
-export function jsonResponse(res, status, value) {
-  const body = JSON.stringify(value);
-  res.writeHead(status, {
-    "content-type": "application/json; charset=utf-8",
-    "content-length": Buffer.byteLength(body),
-    "cache-control": "no-store",
-  });
-  res.end(body);
-}
-
 export function readBuffer(req, limit = 64 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -102,7 +92,7 @@ export function readBuffer(req, limit = 64 * 1024) {
   });
 }
 
-export async function readBody(req, limit = 64 * 1024) {
+async function readBody(req, limit = 64 * 1024) {
   const buffer = await readBuffer(req, limit);
   return buffer.toString("utf8");
 }
@@ -134,16 +124,4 @@ const MIME = {
 
 export function mimeType(filePath) {
   return MIME[path.extname(filePath).toLowerCase()] ?? "application/octet-stream";
-}
-
-export function sanitizeName(value) {
-  return String(value ?? "").replace(/[^A-Za-z0-9._-]/g, "");
-}
-
-export function formatDuration(ms) {
-  const sec = Math.max(0, Math.floor(ms / 1000));
-  if (sec < 60) return `${sec}s`;
-  const min = Math.floor(sec / 60);
-  if (min < 60) return `${min}m`;
-  return `${Math.floor(min / 60)}h${min % 60}m`;
 }

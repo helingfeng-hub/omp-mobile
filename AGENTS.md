@@ -58,11 +58,9 @@ npm run smoke                                 # 需要本机 omp 与 tmux，会�
 
 ## 测试与 CI
 
-
 - `npm test` 用 `node:test`。`test/api.test.js` 用 fake adapter 覆盖鉴权、路径穿越、CSP 与会话启动超时。`test/util.test.js` 覆盖命令转义、roots 校验、tmux 输出解析与 Collab 链接校验。`test/wsl.test.js` 覆盖 WSL 适配器的参数拼装。`test/uploads.test.js` 覆盖图片识别、落盘、路径校验和过期清理，`test/image.test.js` 覆盖上传接口、会话保存和提示词注入。
 - 测试按 POSIX 路径编写。Windows 本机跑 `npm test` 时 `normalizeRoots` 的用例会因盘符前缀失败，`shellQuote` 用例要求 PATH 中有 `bash`，Linux 与 CI 上通过，跨平台结论以 CI 为准。
 - `.gitlab-ci.yml` 在推送 `main` 与开 MR 时跑 `npm ci` 与 `npm test`，镜像为 `node:22`。本机没有 omp 与 tmux 时不要用 `npm run smoke` 代替 `npm test`。
-
 
 ## 写作要求
 

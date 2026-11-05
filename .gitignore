@@ -8,3 +8,6 @@ dist/
 npm-debug.log*
 public/omp-mobile-*.apk
 public/update.json
+
+# GitLab CI 的 npm 缓存目录
+.npm/

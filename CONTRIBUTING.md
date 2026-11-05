@@ -53,4 +53,4 @@ Issue、PR 与评论都是写给协作者读的，不是写给程序或作者自
 
 ## CI
 
-`.github/workflows/ci.yml` 在向 `main` 推送和开 PR 时运行，在 Linux（ubuntu-24.04）上依次执行 `npm ci` 与 `npm test`，Node 版本为 22。`package.json` 的 `engines` 要求 Node 20 以上，CI 用 22 作为验证基线。workflow 不加 `paths-ignore`，这样每次 PR 都会跑同一套检查。合并前 CI 必须通过。
+`.gitlab-ci.yml` 在向 `main` 推送和开 MR 时运行，镜像为 `node:22`，依次执行 `npm ci` 与 `npm test`。`package.json` 的 `engines` 要求 Node 20 以上，CI 用 22 作为验证基线。流水线不做路径过滤，这样每次 MR 都会跑同一套检查。合并前流水线必须通过。

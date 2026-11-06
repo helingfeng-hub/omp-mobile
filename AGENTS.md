@@ -64,7 +64,7 @@ npm run smoke                                 # 需要本机 omp 与 tmux，会�
 
 - `npm test` 用 `node:test`，共 12 个文件。`test/api.test.js` 用 fake adapter 覆盖鉴权、路径穿越、CSP、会话启动超时与 monitor/删除路由。`test/util.test.js` 覆盖命令转义、roots 校验与 tmux 输出解析。`test/wsl.test.js` 覆盖 WSL 适配器的参数拼装。`test/uploads.test.js` 与 `test/image.test.js` 覆盖图片识别、落盘、过期清理、上传接口与提示词注入。`test/ask.test.js` 覆盖 ask 弹窗解析与作答驱动。`test/prompt.test.js` 覆盖 Linux 适配器的 tmux 粘贴序列。`test/resume.test.js` 覆盖工作站会话恢复。`test/live.test.js` 与 `test/title.test.js` 覆盖会话文件读取、标题与活跃会话排序。`test/status.test.js` 覆盖状态栏的模型与上下文解析。`test/deepseek.test.js` 覆盖余额与用量汇总。
 - 测试按 POSIX 路径编写。Windows 本机跑 `npm test` 时 `normalizeRoots` 的用例会因盘符前缀失败，`test/prompt.test.js` 的两个 Linux 适配器用例会把 bash 脚本当作 `tmux` 执行，同样失败，`shellQuote` 用例要求 PATH 中有 `bash`。Linux 与 CI 上全部通过，跨平台结论以 CI 为准。
-- `.github/workflows/ci.yml` 在推送 `main` 与 PR 时跑 `npm ci` 与 `npm test`，环境为 Node 22 与 ubuntu-24.04。本机没有 omp 与 tmux 时不要用 `npm run smoke` 代替 `npm test`。
+- `.gitlab-ci.yml` 在推送 `main` 与开 MR 时跑 `npm ci` 与 `npm test`，镜像为 `node:22`。本机没有 omp 与 tmux 时不要用 `npm run smoke` 代替 `npm test`。
 
 ## 写作要求
 

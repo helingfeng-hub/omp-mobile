@@ -7,6 +7,9 @@ import { test } from "node:test";
 import { loadConfig } from "../src/config.js";
 import { createDeepSeek } from "../src/deepseek.js";
 
+// 用量按本地日期切分，固定时区后用例结果不随 CI runner 的时区变化。
+process.env.TZ = "Asia/Shanghai";
+
 const NOW = new Date("2026-10-30T12:00:00+08:00").getTime();
 
 const BALANCE = {

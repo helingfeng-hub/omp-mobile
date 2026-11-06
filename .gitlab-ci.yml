@@ -1,0 +1,24 @@
+# 仓库托管在极狐 GitLab，GitHub Actions 不会在这里运行。
+# 不加 paths 过滤，保证每个 MR 都跑同一套检查，合并前的结果可比较。
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+test:
+  image: node:22
+  # node-pty 没有 Linux 预编译包，npm ci 会就地编译，官方 node 镜像自带 make、g++ 与 python3。
+  cache:
+    key:
+      files:
+        - package-lock.json
+    paths:
+      - .npm/
+  before_script:
+    - npm ci --cache .npm --prefer-offline
+  script:
+    - npm test
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

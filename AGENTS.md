@@ -68,7 +68,7 @@ npm run smoke                                 # 需要本机 omp 与 tmux，会�
 
 ## 写作要求
 
-所有供人阅读的文本（注释、CONTEXT.md、ADR、issue 评论、PR 描述、agent brief、分诊记录、文档、Agent 回复）应当：
+所有供人阅读的文本（注释、GLOSSARY.md、ADR、issue 评论、MR 描述、agent brief、分诊记录、文档、Agent 回复）应当：
 
 - 准确、清楚、简洁。先理解材料，再提炼结论。
 - 按逻辑组织，区分相近概念。不用空泛、夸大的修饰语。
@@ -94,6 +94,6 @@ npm run smoke                                 # 需要本机 omp 与 tmux，会�
 
 ## Agent 协议
 
-- `docs/agents/issue-tracker.md`：issue 与 PR 的读取、创建、评论、标签流程，以及 PR 是否作为分诊渠道。`/code-review`、`/triage`、`/to-spec` 读取，`/github-project`、`/open-pr`、`/merge-pr` 读取其中的 GitHub Project 配置。
+- `docs/agents/issue-tracker.md`：issue 与 MR 的读取、创建、评论、标签流程，以及 MR 是否作为分诊渠道。`/code-review`、`/triage`、`/to-spec`、`/git-commit`、`/open-mr`、`/merge-mr`、`/repo-governance`、`/resolving-merge-conflicts` 读取。
 - `docs/agents/triage-labels.md`：分诊角色到本仓库标签的映射。`/triage` 与 `/to-spec` 读取。
-- `docs/agents/domain.md`：领域文档的位置与用法。`/domain-modeling`、`/grill-with-docs` 写 `CONTEXT.md` 与 ADR，`/codebase-design`、`/diagnosing-bugs` 探索前读取它们。
+- `docs/agents/domain.md`：领域文档的位置与用法。`/domain-modeling`、`/grill-with-docs` 写 `GLOSSARY.md` 与 ADR，`/codebase-design`、`/diagnosing-bugs` 探索前读取它们。

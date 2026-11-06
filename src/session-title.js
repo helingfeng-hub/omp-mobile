@@ -1,91 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
+import { listSessionFiles, parseMeta, readHead } from "./session-meta.js";
 
-const HEAD_BYTES = 8 * 1024;
 const CACHE_MS = 5_000;
 
-function readHead(file) {
-  const descriptor = fs.openSync(file, "r");
-  try {
-    const buffer = Buffer.alloc(HEAD_BYTES);
-    const read = fs.readSync(descriptor, buffer, 0, HEAD_BYTES, 0);
-    return buffer.subarray(0, read).toString("utf8");
-  } finally {
-    fs.closeSync(descriptor);
-  }
-}
-
 function cleanFallback(text) {
-  return String(text || "").replace(/\s+/g, " ").trim().slice(0, 32);
-}
-
-function messageText(value) {
-  const message = value?.message && typeof value.message === "object" ? value.message : value;
-  const role = message?.role ?? value?.role;
-  if (role !== "user") return "";
-  const content = message?.content ?? value?.content;
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  return content
-    .filter((block) => block?.type === "text" && typeof block.text === "string")
-    .map((block) => block.text)
-    .join(" ");
-}
-
-function parseMeta(text) {
-  let title = "";
-  let id = "";
-  let parent = null;
-  let fallback = "";
-  for (const line of text.split("\n")) {
-    if (!line.trim()) continue;
-    let value;
-    try {
-      value = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    if (value.type === "title" && typeof value.title === "string") {
-      title = value.title.trim();
-    }
-    if (value.type === "session" && typeof value.id === "string") {
-      id = value.id;
-      parent = typeof value.parentSession === "string" ? value.parentSession : null;
-    }
-    if (!fallback) {
-      if (
-        value.type === "custom_message" &&
-        value.display !== false &&
-        typeof value.content === "string"
-      ) {
-        fallback = value.content;
-      } else if (value.type === "message") {
-        fallback = messageText(value);
-      }
-    }
-    if (title && id) break;
-  }
-  return { title, id, parent, fallback: cleanFallback(fallback) };
-}
-
-function listSessionFiles(dir, depth = 0) {
-  if (depth > 2) return [];
-  let entries;
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-  const files = [];
-  for (const entry of entries) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      files.push(...listSessionFiles(full, depth + 1));
-    } else if (entry.isFile() && entry.name.endsWith(".jsonl")) {
-      files.push(full);
-    }
-  }
-  return files;
+  return String(text || "").slice(0, 32);
 }
 
 export function createSessionTitleReader(dir) {

@@ -5,6 +5,14 @@
   "license": "MIT",
   "type": "module",
   "description": "Remote Android/PWA control surface for omp: launch omp in tmux and join its Collab session.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://jihulab.com/helingfenghub/omp-mobile.git"
+  },
+  "bugs": {
+    "url": "https://jihulab.com/helingfenghub/omp-mobile/-/issues"
+  },
+  "homepage": "https://jihulab.com/helingfenghub/omp-mobile",
   "scripts": {
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",

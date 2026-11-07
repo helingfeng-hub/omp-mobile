@@ -94,6 +94,6 @@ npm run smoke                                 # 需要本机 omp 与 tmux，会�
 
 ## Agent 协议
 
-- `docs/agents/issue-tracker.md`：issue 与 MR 的读取、创建、评论、标签流程，以及 MR 是否作为分诊渠道。`/code-review`、`/triage`、`/to-spec`、`/git-commit`、`/open-pr`、`/merge-pr`、`/repo-governance`、`/resolving-merge-conflicts` 读取。
+- `docs/agents/issue-tracker.md`：issue 与 MR 的读取、创建、评论、标签流程，以及 MR 是否作为分诊渠道。`/code-review`、`/triage`、`/to-spec`、`/git-commit`、`/open-mr`、`/merge-mr`、`/repo-governance`、`/resolving-merge-conflicts` 读取。
 - `docs/agents/triage-labels.md`：分诊角色到本仓库标签的映射。`/triage` 与 `/to-spec` 读取。
 - `docs/agents/domain.md`：领域文档的位置与用法。`/domain-modeling`、`/grill-with-docs` 写 `GLOSSARY.md` 与 ADR，`/codebase-design`、`/diagnosing-bugs` 探索前读取它们。

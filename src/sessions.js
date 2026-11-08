@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { AppError, randomId } from "./util.js";
-import { findHostForSession, linkForHost, listHosts, waitForHost } from "./collab.js";
+import { findHostForSession, linkForHost, listHosts, relayFailureFromOutput, waitForHost } from "./collab.js";
 import { parseSessionStatus } from "./status.js";
 import { createSessionTitleReader } from "./session-title.js";
 import { createSessionLog } from "./session-log.js";
@@ -162,6 +162,7 @@ export class SessionManager {
         running: Boolean(activeHost) || !ended,
         ended,
         canPrompt: false,
+        canMessage: Boolean(activeHost && activeHost.access === "control"),
         readOnly: true,
       };
     });
@@ -329,6 +330,8 @@ export class SessionManager {
       }
       this.#removeOverlay(name);
       if (err instanceof AppError && output.trim()) {
+        const relayError = relayFailureFromOutput(output);
+        if (relayError) err.message = `${err.message}\n--- relay error ---\n${relayError}`;
         err.message = `${err.message}\n--- tmux output ---\n${output.trim().slice(-4000)}`;
       }
       throw err;
@@ -410,6 +413,13 @@ export class SessionManager {
         "this workstation session is not hosting a collab room",
         409,
         "collab_not_ready",
+      );
+    }
+    if (access === "control" && host.access !== "control") {
+      throw new AppError(
+        "这个会话只共享了查看权限，不能在手机上发送消息",
+        409,
+        "collab_access_unavailable",
       );
     }
     return linkForHost(this.adapter, host.instanceId, access);

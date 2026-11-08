@@ -75,7 +75,7 @@ const CONFIG_FIELDS = {
   maxUploadBytes: { type: "int", min: 1024, max: 1024 * 1024 * 1024 },
   deepseekApiKey: { type: "string", max: 4096, allowEmpty: true },
   deepseekBaseUrl: { type: "url", protocols: ["http:", "https:"] },
-  usdCnyRate: { type: "number", min: 0, max: 100 },
+  usdCnyRate: { type: "number", min: 0.01, max: 100 },
   sessionEnv: { type: "sessionEnv" },
 };
 
@@ -102,9 +102,7 @@ const CONFIG_ENV = {
   usdCnyRate: "USD_CNY_RATE",
 };
 
-export function editableConfigKeys() {
-  return Object.keys(CONFIG_FIELDS);
-}
+const SESSION_ENV_KEYS = ["OMP_PROFILE", "PI_CODING_AGENT_DIR"];
 
 function invalidConfig(message) {
   return new AppError(message, 400, "config_value_invalid");
@@ -201,15 +199,18 @@ function normalizeConfigField(key, field, raw) {
 
 function configSources(env, fileConfig) {
   const sources = {};
+  const fileSessionEnv = fileConfig.sessionEnv && typeof fileConfig.sessionEnv === "object"
+    ? fileConfig.sessionEnv
+    : {};
   for (const key of Object.keys(CONFIG_FIELDS)) {
     const envName = CONFIG_ENV[key];
     if (envName && env[envName] !== undefined && env[envName] !== "") {
       sources[key] = "env";
     } else if (key === "sessionEnv") {
-      const envSession = Boolean(env.OMP_PROFILE || env.PI_CODING_AGENT_DIR);
-      const fileSession = fileConfig.sessionEnv
-        && typeof fileConfig.sessionEnv === "object"
-        && Object.keys(fileConfig.sessionEnv).length > 0;
+      const envSession = SESSION_ENV_KEYS.some((name) => env[name]);
+      const fileSession = SESSION_ENV_KEYS.some(
+        (name) => typeof fileSessionEnv[name] === "string" && fileSessionEnv[name].trim(),
+      );
       sources[key] = envSession ? "env" : fileSession ? "file" : "default";
     } else if (Object.prototype.hasOwnProperty.call(fileConfig, key)) {
       sources[key] = "file";
@@ -217,7 +218,37 @@ function configSources(env, fileConfig) {
       sources[key] = "default";
     }
   }
+  for (const name of SESSION_ENV_KEYS) {
+    const envValue = env[name];
+    const fileValue = fileSessionEnv[name];
+    sources[`sessionEnv.${name}`] = envValue !== undefined && envValue !== ""
+      ? "env"
+      : typeof fileValue === "string" && fileValue.trim()
+        ? "file"
+        : "default";
+  }
   return sources;
+}
+
+function readJsonConfigStrict(stateDir) {
+  const file = path.join(stateDir, "config.json");
+  let text;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return {};
+    throw error;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new AppError("config.json 无法解析，请先修复或删除该文件", 400, "config_file_invalid");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new AppError("config.json 必须是对象", 400, "config_file_invalid");
+  }
+  return parsed;
 }
 
 export function saveConfigFile(stateDir, patch) {
@@ -226,7 +257,7 @@ export function saveConfigFile(stateDir, patch) {
   }
   const entries = Object.entries(patch);
   if (entries.length === 0) throw invalidConfig("没有要保存的配置");
-  const current = readJsonConfig(stateDir);
+  const current = readJsonConfigStrict(stateDir);
   const next = { ...current };
   const saved = [];
   for (const [key, raw] of entries) {
@@ -234,10 +265,12 @@ export function saveConfigFile(stateDir, patch) {
     if (!field) throw new AppError(`不支持修改 ${key}`, 400, "config_field_unknown");
     const value = normalizeConfigField(key, field, raw);
     if (key === "sessionEnv") {
-      next.sessionEnv = { ...(current.sessionEnv || {}), ...value };
-      for (const name of Object.keys(next.sessionEnv)) {
-        if (!value[name]) delete next.sessionEnv[name];
+      const merged = { ...(current.sessionEnv || {}) };
+      for (const name of Object.keys(raw)) {
+        if (value[name]) merged[name] = value[name];
+        else delete merged[name];
       }
+      next.sessionEnv = merged;
     } else {
       next[key] = value;
     }

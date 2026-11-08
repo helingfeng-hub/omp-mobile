@@ -122,6 +122,10 @@ function publicConfig(config) {
     values[key] = config[property];
     sources[key] = config.sources?.[key] || "default";
   }
+  for (const [key, source] of Object.entries(config.sources || {})) {
+    if (key.startsWith("sessionEnv.")) sources[key] = source;
+  }
+  sources.deepseekApiKey = config.sources?.deepseekApiKey || "default";
   return {
     ok: true,
     version: config.version,
@@ -240,7 +244,18 @@ export async function createServer(config, deps = {}) {
       if (req.method === "PUT" && pathname === "/api/config") {
         const body = await readJsonBody(req, config.maxBodyBytes);
         const { saved } = saveConfigFile(config.stateDir, body);
-        const ignoredByEnv = saved.filter((key) => config.sources?.[key] === "env");
+        const ignoredByEnv = [];
+        for (const key of saved) {
+          if (key !== "sessionEnv") {
+            if (config.sources?.[key] === "env") ignoredByEnv.push(key);
+            continue;
+          }
+          for (const name of Object.keys(body.sessionEnv || {})) {
+            if (config.sources?.[`sessionEnv.${name}`] === "env") {
+              ignoredByEnv.push(`sessionEnv.${name}`);
+            }
+          }
+        }
         return sendJson(res, 200, {
           ok: true,
           restartRequired: true,

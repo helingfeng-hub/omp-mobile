@@ -2067,7 +2067,9 @@ function bridgeConfigValue(config, key) {
 }
 
 function bridgeConfigSource(config, key) {
-  if (key.startsWith("sessionEnv.")) return config.sources.sessionEnv || "default";
+  if (key.startsWith("sessionEnv.")) {
+    return config.sources[key] || config.sources.sessionEnv || "default";
+  }
   return config.sources[key] || "default";
 }
 
@@ -2079,7 +2081,7 @@ function renderBridgeConfig() {
     $("#bridge-config-status").textContent = state.bridgeConfigError || "读取失败";
     return;
   }
-  $("#bridge-config-status").textContent = "环境变量优先于这里的值；改动需要重启 bridge 后生效。";
+  $("#bridge-config-status").textContent = "环境变量优先于这里的值。改动需要重启 bridge 后生效。";
   form.innerHTML = BRIDGE_FIELDS.map((field) => {
     const source = bridgeConfigSource(config, field.key);
     const locked = source === "env";
@@ -2143,17 +2145,15 @@ function collectBridgePatch() {
   const patch = {};
   for (const field of BRIDGE_FIELDS) {
     const input = $(`[data-bridge-key="${field.key}"]`);
-    if (!input || input.disabled) continue;
-    if (field.type === "password") {
-      const clear = $(`[data-bridge-clear="${field.key}"]`)?.checked;
-      if (clear) {
-        patch[field.key] = "";
-        continue;
-      }
-      if (!input.value.trim()) {
-        // 留空表示保持当前 key。
-        continue;
-      }
+    if (!input) continue;
+    if (field.type === "password" && $(`[data-bridge-clear="${field.key}"]`)?.checked) {
+      patch[field.key] = "";
+      continue;
+    }
+    if (input.disabled) continue;
+    if (field.type === "password" && !input.value.trim()) {
+      // 留空表示保持当前 key。
+      continue;
     }
     if (sameBridgeValue(field, input, state.bridgeConfig)) continue;
     if (field.type === "checkbox") {
@@ -2198,7 +2198,7 @@ async function saveBridgeConfig() {
       body: JSON.stringify(patch),
     });
     const ignored = result.ignoredByEnv?.length
-      ? `；${result.ignoredByEnv.join("、")} 由环境变量控制，未生效`
+      ? `。${result.ignoredByEnv.join("、")} 由环境变量控制，未生效`
       : "";
     await loadBridgeConfig();
     $("#bridge-config-status").textContent = `已保存${ignored}。重启 bridge 后生效。`;
@@ -2310,10 +2310,15 @@ function openSettings() {
     $("#settings-url-hint").classList.add("hidden");
     $("#native-setup-button").classList.remove("hidden");
   } else {
+    const legacySetup = typeof window.OmpNative?.openSetup === "function";
     urlInput.value = `${location.origin}/`;
     urlInput.disabled = true;
-    $("#settings-url-hint").classList.remove("hidden");
-    $("#native-setup-button").classList.add("hidden");
+    const hint = $("#settings-url-hint");
+    hint.textContent = legacySetup
+      ? "当前 APK 版本较旧，改地址请用下方原生设置页。"
+      : "PWA 的地址由当前页面决定。要换地址，直接用浏览器打开新地址。";
+    hint.classList.remove("hidden");
+    $("#native-setup-button").classList.toggle("hidden", !legacySetup);
   }
   $("#settings-test-result").classList.add("hidden");
   populateNotificationSettings(cfg);

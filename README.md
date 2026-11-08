@@ -34,7 +34,7 @@ omp mobile 是 omp 的远程控制面板：电脑上跑一个 bridge，手机经
 | 实时进度 | 运行中的会话显示只读实时进度；恢复后底部是原生输入框，多行自动增高，消息区独立滚动 |
 | 连接提示 | 打开 Collab 房间时短暂显示连接提示；guest 加入提示 0.75 秒后隐藏 |
 | 文本复制 | 长按对话文本使用系统选择菜单，可选择复制、全选复制 |
-| 设置 | 主界面右上角齿轮；APK 打开原生连接设置，可点“返回主界面”回到原页面 |
+| 设置 | 主界面右上角齿轮打开设置面板，连接、通知、外观、行为与 bridge 参数都在这里，APK 的原生连接页仍可从面板进入 |
 | 自动标题 | 显示 omp 自动生成的会话标题，跟随电脑端的标题更新，不用手动重命名 |
 | 完成通知 | Android 壳在后台轮询手机当前会话；回合结束（`busy=false`）后发系统通知，点通知回到会话 |
 | 更新 | 每次启动检查版本，只有远端版本更高才弹窗；点“稍后”当天不再重复提示，下载由系统浏览器安装 |
@@ -272,7 +272,7 @@ node src\index.js
 - 行为：连接后自动进入最近会话、新建会话的默认目录、发送快捷键（Enter 或 Ctrl+Enter）。
 - bridge 参数：读取 `/api/config` 列出的参数与来源，写入 stateDir 下的 `config.json`。环境变量控制的项置灰。保存后需要重启 bridge，面板里的“重启 bridge”通过退出进程交给守护进程拉起，没有 systemd 或 `node --watch` 时不建议使用。
 
-外观和行为保存在本机 localStorage；连接与通知参数在 APK 中写入原生偏好设置。
+外观和行为保存在本机 localStorage，连接与通知参数在 APK 中写入原生偏好设置。
 
 ### 常驻运行（systemd user）
 
@@ -293,7 +293,7 @@ loginctl enable-linger "$USER"      # 注销后继续运行
 | --- | --- | --- |
 | GET | `/api/health` | bridge/omp/tmux 状态 |
 | GET | `/api/state?refresh=1` | 会话、host、roots、health；`refresh=1` 强制重新读取会话列表，跳过 1 秒缓存 |
-| GET | `/api/config` | 可配置参数、各自来源（env、file、default）；不含 token |
+| GET | `/api/config` | 可配置参数、各自来源（env、file、default），不含 token |
 | PUT | `/api/config` | 写入 `stateDir/config.json`，返回 `restartRequired` 与被环境变量覆盖的键 |
 | POST | `/api/config/restart` | `{confirm:true}`，响应后退出进程，依赖守护进程拉起 |
 | GET | `/api/live?session=` | 当前 omp 会话文件的最新消息、工具进度和上下文；ws 会话附带 `inUse`、`ended` |

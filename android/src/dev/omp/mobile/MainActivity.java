@@ -564,7 +564,8 @@ public class MainActivity extends Activity {
             : prefs.getString(KEY_TOKEN, "");
         if (token.isEmpty()) return;
         String current = view.getUrl();
-        if (view.getProgress() >= 100 && current != null && current.startsWith("https://")) {
+        if (view.getProgress() >= 100 && current != null && current.startsWith("https://")
+            && sameOrigin(current, prefs.getString(KEY_URL, ""))) {
             final String saved = token;
             view.evaluateJavascript(
                 "(function(){try{return localStorage.getItem('omp-mobile.token')||''}catch(e){return ''}})()",
@@ -615,6 +616,25 @@ public class MainActivity extends Activity {
         } catch (Exception error) {
             return "";
         }
+    }
+
+    private static boolean sameOrigin(String left, String right) {
+        try {
+            URI a = URI.create(left);
+            URI b = URI.create(right);
+            if (a.getScheme() == null || b.getScheme() == null) return false;
+            if (!a.getScheme().equalsIgnoreCase(b.getScheme())) return false;
+            if (a.getHost() == null || b.getHost() == null) return false;
+            if (!a.getHost().equalsIgnoreCase(b.getHost())) return false;
+            return defaultPort(a) == defaultPort(b);
+        } catch (IllegalArgumentException error) {
+            return false;
+        }
+    }
+
+    private static int defaultPort(URI uri) {
+        if (uri.getPort() != -1) return uri.getPort();
+        return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
     }
 
     private final class TokenBridge {
@@ -695,7 +715,6 @@ public class MainActivity extends Activity {
                     connection.setRequestProperty("Authorization", "Bearer " + bearer);
                     connection.setRequestProperty("Accept", "application/json");
                     connection.setRequestProperty("User-Agent", "omp-mobile-test");
-                    BridgeTls.apply(connection);
                     int code = connection.getResponseCode();
                     if (code == HttpURLConnection.HTTP_OK) {
                         JSONObject body = new JSONObject(readString(connection.getInputStream()));
@@ -729,19 +748,6 @@ public class MainActivity extends Activity {
                     }
                 });
             }, "omp-connection-test").start();
-        }
-
-        @JavascriptInterface
-        public void checkUpdate() {
-            runOnUiThread(() -> {
-                String url = prefs.getString(KEY_URL, "");
-                if (!url.isEmpty()) new UpdateChecker(MainActivity.this, url).check(true);
-            });
-        }
-
-        @JavascriptInterface
-        public void openBatterySettings() {
-            runOnUiThread(MainActivity.this::requestBackgroundKeepAlive);
         }
     }
 

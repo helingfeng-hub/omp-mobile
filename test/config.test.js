@@ -146,6 +146,88 @@ test("PUT /api/config rejects unknown keys and invalid values", async () => {
   });
 });
 
+test("PUT /api/config updates one sessionEnv name without dropping the other", async () => {
+  const { config, stateDir } = temporaryConfig();
+  fs.writeFileSync(
+    path.join(stateDir, "config.json"),
+    JSON.stringify({ sessionEnv: { OMP_PROFILE: "old", PI_CODING_AGENT_DIR: "/tmp/agent" } }),
+  );
+  await withServer(config, async ({ base }) => {
+    const update = await fetch(`${base}/api/config`, {
+      method: "PUT",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ sessionEnv: { OMP_PROFILE: "new" } }),
+    });
+    assert.equal(update.status, 200);
+  });
+  let saved = JSON.parse(fs.readFileSync(path.join(stateDir, "config.json"), "utf8"));
+  assert.deepEqual(saved.sessionEnv, {
+    OMP_PROFILE: "new",
+    PI_CODING_AGENT_DIR: "/tmp/agent",
+  });
+
+  await withServer(config, async ({ base }) => {
+    const clear = await fetch(`${base}/api/config`, {
+      method: "PUT",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ sessionEnv: { OMP_PROFILE: "" } }),
+    });
+    assert.equal(clear.status, 200);
+  });
+  saved = JSON.parse(fs.readFileSync(path.join(stateDir, "config.json"), "utf8"));
+  assert.deepEqual(saved.sessionEnv, { PI_CODING_AGENT_DIR: "/tmp/agent" });
+});
+
+test("PUT /api/config rejects a zero exchange rate", async () => {
+  const { config } = temporaryConfig();
+  await withServer(config, async ({ base }) => {
+    const response = await fetch(`${base}/api/config`, {
+      method: "PUT",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ usdCnyRate: 0 }),
+    });
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).code, "config_value_invalid");
+  });
+});
+
+test("PUT /api/config keeps a malformed config.json untouched", async () => {
+  const { config, stateDir } = temporaryConfig();
+  const file = path.join(stateDir, "config.json");
+  fs.writeFileSync(file, "{ broken,");
+  await withServer(config, async ({ base }) => {
+    const response = await fetch(`${base}/api/config`, {
+      method: "PUT",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "新主机" }),
+    });
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).code, "config_file_invalid");
+  });
+  assert.equal(fs.readFileSync(file, "utf8"), "{ broken,");
+});
+
+test("sessionEnv sources are tracked per name", async () => {
+  const { config } = temporaryConfig({ OMP_PROFILE: "env-profile", DEEPSEEK_API_KEY: "sk-env" });
+  await withServer(config, async ({ base }) => {
+    const response = await fetch(`${base}/api/config`, { headers });
+    const body = await response.json();
+    assert.equal(body.sources["sessionEnv.OMP_PROFILE"], "env");
+    assert.equal(body.sources["sessionEnv.PI_CODING_AGENT_DIR"], "default");
+    assert.equal(body.sources.deepseekApiKey, "env");
+    assert.equal(body.hasDeepseekApiKey, true);
+    assert.equal(JSON.stringify(body).includes("sk-env"), false);
+
+    const update = await fetch(`${base}/api/config`, {
+      method: "PUT",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ sessionEnv: { OMP_PROFILE: "x", PI_CODING_AGENT_DIR: "/tmp/agent" } }),
+    });
+    assert.equal(update.status, 200);
+    assert.deepEqual((await update.json()).ignoredByEnv, ["sessionEnv.OMP_PROFILE"]);
+  });
+});
+
 test("POST /api/config/restart needs confirmation", async () => {
   const { config } = temporaryConfig();
   await withServer(config, async ({ base, restarts }) => {

@@ -636,7 +636,7 @@ function updateChatMeta() {
     context = contextLabel();
   }
   const readOnly = readOnlyText(session);
-  const text = [readOnly.label, model, context].filter(Boolean).join(" · ");
+  const text = [readOnly.label, model, context].filter(Boolean).join("，");
   label.textContent = text;
   label.title = readOnly.detail ? `${text}\n${readOnly.detail}` : text;
 }
@@ -972,7 +972,7 @@ function renderWorkstationSession(session) {
   const tone = resuming ? "warn" : running ? "muted" : "ok";
   const hint = resuming
     ? "正在电脑上启动…"
-    : `${updated ? `更新：${escapeHtml(updated)} · ` : ""}${running ? (session.canMessage ? "电脑上运行中，可发消息" : "电脑上运行中 · 点击查看") : "点击打开"}`;
+    : `${updated ? `更新：${escapeHtml(updated)}，` : ""}${running ? (session.canMessage ? "电脑上运行中，可发消息" : "电脑上运行中，点击查看") : "点击打开"}`;
   const stateLabel = resuming ? "启动中" : running ? (session.canMessage ? "可发消息" : "查看") : "打开";
   return `
     <div class="session-card workstation${active}${resuming ? " disabled" : ""}">
@@ -1050,7 +1050,7 @@ function renderDrawer() {
       const updated = session.updatedAt ? formatRelative(session.updatedAt) : "";
       const resuming = state.resumingSession === session.id;
       const running = Boolean(session.running);
-      const meta = resuming ? "启动中…" : running ? (session.canMessage ? "电脑上运行，可发消息" : "电脑上运行 · 查看") : "点击打开";
+      const meta = resuming ? "启动中…" : running ? (session.canMessage ? "电脑上运行，可发消息" : "电脑上运行，查看") : "点击打开";
       return `
         <div class="drawer-session${active}">
           <button type="button" class="drawer-open" data-switch="${escapeHtml(session.name)}"${resuming ? " disabled" : ""}>

@@ -18,6 +18,17 @@ export function validateCollabUrl(raw) {
   throw new AppError("collab returned a non-HTTPS link", 502, "insecure_collab_link");
 }
 
+// omp reports a failed relay connection as a dim status line in the tmux pane:
+// "Collab auto-start failed: timed out connecting to relay". The pane text is the
+// only place that reason exists, so lift it into the API error instead of making
+// the phone user search the captured dump.
+const RELAY_FAILURE_PATTERN = /Collab auto-start failed[^\n]*/;
+
+export function relayFailureFromOutput(output) {
+  const match = String(output || "").match(RELAY_FAILURE_PATTERN);
+  return match ? match[0].trim() : null;
+}
+
 export function parseHosts(stdout) {
   const data = parseJson(String(stdout).trim());
   if (!data || data.version !== 1 || !Array.isArray(data.hosts)) {

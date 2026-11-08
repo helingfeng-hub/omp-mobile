@@ -269,3 +269,5 @@ omp config set tools.approvalMode write
 ## 8. 仍然存在的依赖
 
 聊天 iframe 和 Collab relay 默认使用 `my.omp.sh`。这一层不由腾讯云和 Nginx 解决。要做到完全不依赖国外服务，需要单独确认 `my.omp.sh` 能否替换为自建 relay，或者接受只使用原生输入框和终端。
+
+工作站到 relay 的 IPv6 路径不通时，omp 会先连 AAAA 记录并在连接超时后放弃，启动会话表现为等待 host 超时。分别用 `curl -4` 与 `curl -6` 访问 relay 域名可以确认，规避方式见 README 的“自动启动失败 / 504”。

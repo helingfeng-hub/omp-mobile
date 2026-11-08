@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { AppError, randomId } from "./util.js";
-import { findHostForSession, linkForHost, listHosts, waitForHost } from "./collab.js";
+import { findHostForSession, linkForHost, listHosts, relayFailureFromOutput, waitForHost } from "./collab.js";
 import { parseSessionStatus } from "./status.js";
 import { createSessionTitleReader } from "./session-title.js";
 import { createSessionLog } from "./session-log.js";
@@ -329,6 +329,8 @@ export class SessionManager {
       }
       this.#removeOverlay(name);
       if (err instanceof AppError && output.trim()) {
+        const relayError = relayFailureFromOutput(output);
+        if (relayError) err.message = `${err.message}\n--- relay error ---\n${relayError}`;
         err.message = `${err.message}\n--- tmux output ---\n${output.trim().slice(-4000)}`;
       }
       throw err;

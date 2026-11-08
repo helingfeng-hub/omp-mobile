@@ -106,6 +106,57 @@ test("API requires a token and serves the PWA shell", async () => {
   }
 });
 
+test("session start timeout surfaces the relay failure from the pane", async () => {
+  const { config, stateDir, root } = temporaryConfig();
+  const adapter = {
+    ...fakeAdapter(config),
+    async capture() {
+      return "  omp starting\n Collab auto-start failed: timed out connecting to relay\n";
+    },
+  };
+  const app = await createServer(config, { adapter });
+  const addr = await app.start();
+  const headers = { authorization: "Bearer test-token", "content-type": "application/json" };
+  try {
+    const start = await fetch(`http://127.0.0.1:${addr.port}/api/sessions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ cwd: root }),
+    });
+    assert.equal(start.status, 504);
+    const body = await start.json();
+    assert.equal(body.code, "collab_timeout");
+    assert.match(body.error, /--- relay error ---\nCollab auto-start failed: timed out connecting to relay/);
+  } finally {
+    await app.stop();
+    fs.rmSync(stateDir, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("session start timeout without a relay failure keeps the existing message", async () => {
+  const { config, stateDir, root } = temporaryConfig();
+  const adapter = fakeAdapter(config);
+  const app = await createServer(config, { adapter });
+  const addr = await app.start();
+  const headers = { authorization: "Bearer test-token", "content-type": "application/json" };
+  try {
+    const start = await fetch(`http://127.0.0.1:${addr.port}/api/sessions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ cwd: root }),
+    });
+    assert.equal(start.status, 504);
+    const body = await start.json();
+    assert.match(body.error, /^omp started but no collab host appeared within \d+s\n--- tmux output ---\nfake pane$/);
+    assert.doesNotMatch(body.error, /--- relay error ---/);
+  } finally {
+    await app.stop();
+    fs.rmSync(stateDir, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("monitor endpoint returns the last item for notifications", async () => {
   const { config, stateDir, root } = temporaryConfig();
   const adapter = fakeAdapter(config);

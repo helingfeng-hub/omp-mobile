@@ -262,6 +262,18 @@ node src\index.js
 | `OMP_PROFILE` | 空 | 传给 omp 的 profile；用于隔离会话/凭据 |
 | `PI_CODING_AGENT_DIR` | 空 | 传给 omp 的会话目录变量 |
 
+### 手机端设置
+
+右上角齿轮打开设置面板，分五组：
+
+- 连接：bridge 地址、访问令牌、保存前测试连接。APK 内可直接改地址，PWA 的地址由当前页面决定，只做展示。
+- 通知（仅 APK）：完成提醒开关、后台轮询间隔（1、2、5、15、30 秒）、免打扰时段。PWA 没有后台轮询，这组置灰。
+- 外观：字号（小、标准、大）、主题（深色、浅色、跟随系统）、消息密度。
+- 行为：连接后自动进入最近会话、新建会话的默认目录、发送快捷键（Enter 或 Ctrl+Enter）。
+- bridge 参数：读取 `/api/config` 列出的参数与来源，写入 stateDir 下的 `config.json`。环境变量控制的项置灰。保存后需要重启 bridge，面板里的“重启 bridge”通过退出进程交给守护进程拉起，没有 systemd 或 `node --watch` 时不建议使用。
+
+外观和行为保存在本机 localStorage；连接与通知参数在 APK 中写入原生偏好设置。
+
 ### 常驻运行（systemd user）
 
 ```bash
@@ -281,6 +293,9 @@ loginctl enable-linger "$USER"      # 注销后继续运行
 | --- | --- | --- |
 | GET | `/api/health` | bridge/omp/tmux 状态 |
 | GET | `/api/state?refresh=1` | 会话、host、roots、health；`refresh=1` 强制重新读取会话列表，跳过 1 秒缓存 |
+| GET | `/api/config` | 可配置参数、各自来源（env、file、default）；不含 token |
+| PUT | `/api/config` | 写入 `stateDir/config.json`，返回 `restartRequired` 与被环境变量覆盖的键 |
+| POST | `/api/config/restart` | `{confirm:true}`，响应后退出进程，依赖守护进程拉起 |
 | GET | `/api/live?session=` | 当前 omp 会话文件的最新消息、工具进度和上下文；ws 会话附带 `inUse`、`ended` |
 | GET | `/api/monitor?session=` | 会话的忙碌状态、是否需要输入、最后一条消息与最后一条 assistant 消息 |
 | GET | `/api/deepseek?refresh=1` | DeepSeek 余额与当日用量；`refresh=1` 跳过 60 秒缓存 |
@@ -298,6 +313,8 @@ loginctl enable-linger "$USER"      # 注销后继续运行
 | WS | `/ws/terminal?ticket=...` | PTY 输出（binary）和输入（JSON） |
 
 `/healthz` 不需要 token，只返回 `{"ok":true}`，方便监控探活。
+
+配置优先级是环境变量、`stateDir/config.json`、默认值。`PUT /api/config` 只写 `config.json`，由环境变量控制的键会在响应的 `ignoredByEnv` 里列出，改文件不会覆盖环境变量。
 
 ### 自己构建 APK
 

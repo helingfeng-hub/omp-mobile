@@ -44,13 +44,22 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
 import java.net.URI;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 
 public class MainActivity extends Activity {
     private static final String PREFS = "omp-mobile";
     private static final String KEY_URL = "bridge-url";
     private static final String KEY_TOKEN = "bridge-token";
     private static final String KEY_SESSION = "current-session";
+    private static final String KEY_NOTIFICATIONS = "notify-enabled";
+    private static final String KEY_POLL_MS = "poll-interval-ms";
+    private static final String KEY_DND_START = "dnd-start";
+    private static final String KEY_DND_END = "dnd-end";
     private static final String BG = "#080a0f";
     private static final String PANEL = "#11161f";
     private static final String BORDER = "#33405a";
@@ -390,9 +399,7 @@ public class MainActivity extends Activity {
         view.postDelayed(() -> captureToken(view, 0), 800);
         startConnectionService();
         requestNotificationPermission();
-        if (!LocalConfig.DEFAULT_TOKEN.isEmpty()) {
-            view.postDelayed(() -> injectTokenWhenReady(view, 0), 500);
-        }
+        view.postDelayed(() -> injectTokenWhenReady(view, 0), 500);
         if (!prefs.getBoolean("hint-shown", false)) {
             Toast.makeText(this, "提示：右上角齿轮可修改连接", Toast.LENGTH_LONG).show();
             prefs.edit().putBoolean("hint-shown", true).apply();
@@ -552,15 +559,24 @@ public class MainActivity extends Activity {
     }
 
     private void injectTokenWhenReady(WebView view, int attempt) {
-        if (LocalConfig.DEFAULT_TOKEN.isEmpty()) return;
+        String token = !LocalConfig.DEFAULT_TOKEN.isEmpty()
+            ? LocalConfig.DEFAULT_TOKEN
+            : prefs.getString(KEY_TOKEN, "");
+        if (token.isEmpty()) return;
         String current = view.getUrl();
         if (view.getProgress() >= 100 && current != null && current.startsWith("https://")) {
+            final String saved = token;
             view.evaluateJavascript(
-                "localStorage.setItem('omp-mobile.token', " +
-                    JSONObject.quote(LocalConfig.DEFAULT_TOKEN) + ");",
-                null
+                "(function(){try{return localStorage.getItem('omp-mobile.token')||''}catch(e){return ''}})()",
+                value -> {
+                    if (saved.equals(jsString(value))) return;
+                    view.evaluateJavascript(
+                        "localStorage.setItem('omp-mobile.token', " + JSONObject.quote(saved) + ");",
+                        null
+                    );
+                    view.postDelayed(() -> view.reload(), 250);
+                }
             );
-            view.postDelayed(() -> view.reload(), 250);
             return;
         }
         if (attempt < 40) {
@@ -616,6 +632,125 @@ public class MainActivity extends Activity {
         public void openSetup() {
             runOnUiThread(() -> showSetup(prefs.getString(KEY_URL, "")));
         }
+
+        @JavascriptInterface
+        public String getConfig() {
+            JSONObject json = new JSONObject();
+            try {
+                json.put("url", prefs.getString(KEY_URL, ""));
+                json.put("notifications", prefs.getBoolean(KEY_NOTIFICATIONS, true));
+                json.put("pollIntervalMs", prefs.getInt(KEY_POLL_MS, 2000));
+                json.put("dndStart", prefs.getInt(KEY_DND_START, -1));
+                json.put("dndEnd", prefs.getInt(KEY_DND_END, -1));
+            } catch (Exception ignored) {
+                // Missing prefs fall back to the defaults above.
+            }
+            return json.toString();
+        }
+
+        @JavascriptInterface
+        public void setUrl(String url) {
+            final String normalized = normalizeUrl(url);
+            if (normalized == null) return;
+            prefs.edit().putString(KEY_URL, normalized).apply();
+            runOnUiThread(() -> showWeb(normalized));
+        }
+
+        @JavascriptInterface
+        public void setNotificationsEnabled(boolean enabled) {
+            prefs.edit().putBoolean(KEY_NOTIFICATIONS, enabled).apply();
+            if (enabled) runOnUiThread(MainActivity.this::requestNotificationPermission);
+        }
+
+        @JavascriptInterface
+        public void setPollIntervalMs(int value) {
+            int clamped = Math.max(1000, Math.min(60_000, value));
+            prefs.edit().putInt(KEY_POLL_MS, clamped).apply();
+        }
+
+        @JavascriptInterface
+        public void setDnd(int startMinutes, int endMinutes) {
+            boolean valid = startMinutes >= 0 && startMinutes < 24 * 60
+                && endMinutes >= 0 && endMinutes < 24 * 60;
+            prefs.edit()
+                .putInt(KEY_DND_START, valid ? startMinutes : -1)
+                .putInt(KEY_DND_END, valid ? endMinutes : -1)
+                .apply();
+        }
+
+        @JavascriptInterface
+        public void testConnection(String url, String token) {
+            final String rawUrl = url;
+            final String bearer = token == null ? "" : token.trim();
+            new Thread(() -> {
+                JSONObject result = new JSONObject();
+                HttpURLConnection connection = null;
+                try {
+                    String normalized = normalizeUrl(rawUrl);
+                    if (normalized == null) throw new IllegalArgumentException("地址无效");
+                    String base = normalized.endsWith("/") ? normalized : normalized + "/";
+                    connection = (HttpURLConnection) new URL(base + "api/health").openConnection();
+                    connection.setConnectTimeout(8000);
+                    connection.setReadTimeout(8000);
+                    connection.setRequestProperty("Authorization", "Bearer " + bearer);
+                    connection.setRequestProperty("Accept", "application/json");
+                    connection.setRequestProperty("User-Agent", "omp-mobile-test");
+                    BridgeTls.apply(connection);
+                    int code = connection.getResponseCode();
+                    if (code == HttpURLConnection.HTTP_OK) {
+                        JSONObject body = new JSONObject(readString(connection.getInputStream()));
+                        result.put("ok", true);
+                        result.put("status", code);
+                        result.put("version", body.optString("version", ""));
+                    } else {
+                        result.put("ok", false);
+                        result.put("error", code == HttpURLConnection.HTTP_UNAUTHORIZED
+                            ? "令牌无效"
+                            : "HTTP " + code);
+                    }
+                } catch (Exception error) {
+                    try {
+                        result.put("ok", false);
+                        result.put("error", error.getMessage() == null ? "连接失败" : error.getMessage());
+                    } catch (Exception ignored) {
+                        // JSONObject never rejects string values.
+                    }
+                } finally {
+                    if (connection != null) connection.disconnect();
+                }
+                final String payload = result.toString();
+                runOnUiThread(() -> {
+                    if (webView != null) {
+                        webView.evaluateJavascript(
+                            "window.ompNativeConnectionTest && window.ompNativeConnectionTest("
+                                + JSONObject.quote(payload) + ")",
+                            null
+                        );
+                    }
+                });
+            }, "omp-connection-test").start();
+        }
+
+        @JavascriptInterface
+        public void checkUpdate() {
+            runOnUiThread(() -> {
+                String url = prefs.getString(KEY_URL, "");
+                if (!url.isEmpty()) new UpdateChecker(MainActivity.this, url).check(true);
+            });
+        }
+
+        @JavascriptInterface
+        public void openBatterySettings() {
+            runOnUiThread(MainActivity.this::requestBackgroundKeepAlive);
+        }
+    }
+
+    private static String readString(InputStream input) throws Exception {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        byte[] buffer = new byte[4096];
+        int read;
+        while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+        return new String(output.toByteArray(), StandardCharsets.UTF_8);
     }
 
     private void requestNotificationPermission() {

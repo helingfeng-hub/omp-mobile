@@ -3,6 +3,7 @@ import http from "node:http";
 import path from "node:path";
 import { WebSocketServer } from "ws";
 import { createAuth } from "./auth.js";
+import { saveConfigFile } from "./config.js";
 import { createDeepSeek } from "./deepseek.js";
 import { createAdapter } from "./host.js";
 import { SessionManager, pickActiveSession } from "./sessions.js";
@@ -89,6 +90,46 @@ function serveStatic(res, publicDir, pathname) {
     ...(noStore ? { pragma: "no-cache", expires: "0" } : {}),
   });
   res.end(res.req?.method === "HEAD" ? undefined : body);
+}
+
+const PUBLIC_CONFIG = {
+  displayName: "displayName",
+  roots: "roots",
+  sessionDir: "sessionDir",
+  host: "host",
+  port: "port",
+  adapter: "adapter",
+  wslDistro: "wslDistro",
+  relayUrl: "relayUrl",
+  collabWebUrl: "collabWebUrl",
+  ompBin: "ompBin",
+  tmuxBin: "tmuxBin",
+  wslBin: "wslBin",
+  terminal: "terminalEnabled",
+  startTimeoutMs: "startTimeoutMs",
+  linkTimeoutMs: "linkTimeoutMs",
+  maxBodyBytes: "maxBodyBytes",
+  maxUploadBytes: "maxUploadBytes",
+  deepseekBaseUrl: "deepseekBaseUrl",
+  usdCnyRate: "usdCnyRate",
+  sessionEnv: "sessionEnv",
+};
+
+function publicConfig(config) {
+  const values = {};
+  const sources = {};
+  for (const [key, property] of Object.entries(PUBLIC_CONFIG)) {
+    values[key] = config[property];
+    sources[key] = config.sources?.[key] || "default";
+  }
+  return {
+    ok: true,
+    version: config.version,
+    stateDir: config.stateDir,
+    values,
+    sources,
+    hasDeepseekApiKey: Boolean(config.deepseekApiKey),
+  };
 }
 
 export async function createServer(config, deps = {}) {
@@ -190,6 +231,35 @@ export async function createServer(config, deps = {}) {
           activeSession: pickActiveSession(sessions),
           health: await getHealth(),
         });
+      }
+
+      if (req.method === "GET" && pathname === "/api/config") {
+        return sendJson(res, 200, publicConfig(config));
+      }
+
+      if (req.method === "PUT" && pathname === "/api/config") {
+        const body = await readJsonBody(req, config.maxBodyBytes);
+        const { saved } = saveConfigFile(config.stateDir, body);
+        const ignoredByEnv = saved.filter((key) => config.sources?.[key] === "env");
+        return sendJson(res, 200, {
+          ok: true,
+          restartRequired: true,
+          saved,
+          ignoredByEnv,
+        });
+      }
+
+      if (req.method === "POST" && pathname === "/api/config/restart") {
+        const body = await readJsonBody(req, config.maxBodyBytes);
+        if (body.confirm !== true) {
+          throw new AppError("需要确认后重启", 400, "confirm_required");
+        }
+        sendJson(res, 200, { ok: true, restarting: true });
+        const restart = deps.restart ?? (() => {
+          setTimeout(() => process.exit(75), 150);
+        });
+        restart();
+        return;
       }
 
       if (req.method === "GET" && pathname === "/api/deepseek") {

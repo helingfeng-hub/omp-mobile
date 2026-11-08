@@ -42,7 +42,76 @@ const state = {
   deepseekLoading: false,
   deepseekFetchedAt: 0,
   deepseekError: "",
+  settings: null,
+  autoOpened: false,
+  nativeConfig: null,
+  bridgeConfig: null,
+  bridgeLoadId: 0,
+  bridgeConfigError: "",
+  bridgeConfigSaving: false,
 };
+
+const SETTINGS_KEY = "omp-mobile.settings";
+const SETTINGS_DEFAULTS = {
+  font: "m",
+  theme: "dark",
+  density: "normal",
+  autoResume: false,
+  cwd: "",
+  send: "enter",
+};
+const SETTINGS_CHOICES = {
+  font: ["s", "m", "l"],
+  theme: ["dark", "light", "auto"],
+  density: ["compact", "normal", "relaxed"],
+  send: ["enter", "ctrl"],
+};
+
+function readSettings() {
+  const settings = { ...SETTINGS_DEFAULTS };
+  try {
+    const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      for (const [key, choices] of Object.entries(SETTINGS_CHOICES)) {
+        if (choices.includes(raw[key])) settings[key] = raw[key];
+      }
+      if (typeof raw.autoResume === "boolean") settings.autoResume = raw.autoResume;
+      if (typeof raw.cwd === "string") settings.cwd = raw.cwd;
+    }
+  } catch {
+    // Malformed settings fall back to defaults.
+  }
+  return settings;
+}
+
+function resolvedTheme(theme) {
+  if (theme !== "auto") return theme;
+  return window.matchMedia?.("(prefers-color-scheme: light)")?.matches ? "light" : "dark";
+}
+
+function applySettings() {
+  const root = document.documentElement;
+  root.dataset.font = state.settings.font;
+  root.dataset.theme = resolvedTheme(state.settings.theme);
+  root.dataset.density = state.settings.density;
+}
+
+function updateSettings(patch, { rerender = false } = {}) {
+  state.settings = { ...state.settings, ...patch };
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
+  } catch {
+    // Private mode: settings still apply for this page load.
+  }
+  applySettings();
+  if (rerender) render();
+}
+
+state.settings = readSettings();
+applySettings();
+window.matchMedia?.("(prefers-color-scheme: light)")?.addEventListener?.("change", () => {
+  if (state.settings.theme === "auto") applySettings();
+});
 
 class AuthError extends Error {}
 
@@ -248,6 +317,7 @@ async function loadState({ quiet = false, force = false } = {}) {
     render();
     void loadDeepSeek();
     refreshChatLinkIfStale();
+    maybeAutoOpenSession();
   } catch (error) {
     if (error instanceof AuthError) return;
     if (state.data) {
@@ -260,6 +330,17 @@ async function loadState({ quiet = false, force = false } = {}) {
   } finally {
     state.loading = false;
   }
+}
+
+function maybeAutoOpenSession() {
+  if (!state.settings?.autoResume || state.autoOpened || state.chatSession) return;
+  const sessions = state.data?.sessions || [];
+  if (!sessions.length) return;
+  if (!$("#chat-overlay").classList.contains("hidden")) return;
+  const target = state.data?.activeSession || sessions[0]?.name;
+  if (!target) return;
+  state.autoOpened = true;
+  void openChat(target);
 }
 
 function updateNewSessionButton() {
@@ -301,16 +382,21 @@ async function resumeWorkstationSession(session, { quietInUse = false } = {}) {
   }
 }
 
+function pathInside(candidate, root) {
+  const base = String(root || "").replace(/[\\/]+$/, "");
+  const value = String(candidate || "");
+  return Boolean(base)
+    && (value === base || value.startsWith(`${base}/`) || value.startsWith(`${base}\\`));
+}
+
 async function createSession() {
   if (state.creatingSession || state.autoStarting || state.resumingSession) return;
   const roots = state.data?.roots || [];
   const firstCwd = String((state.data?.sessions || [])[0]?.cwd || "");
-  const insideRoot = roots.some((root) => {
-    const base = String(root || "").replace(/[\\/]+$/, "");
-    return Boolean(base)
-      && (firstCwd === base || firstCwd.startsWith(`${base}/`) || firstCwd.startsWith(`${base}\\`));
-  });
-  const cwd = insideRoot ? firstCwd : roots[0];
+  const preferred = String(state.settings.cwd || "");
+  const insideRoot = roots.some((root) => pathInside(firstCwd, root));
+  const preferredRoot = roots.some((root) => pathInside(preferred, root));
+  const cwd = preferredRoot ? preferred : insideRoot ? firstCwd : roots[0];
   if (!cwd) {
     toast("没有可用的工作目录", true);
     return;
@@ -1846,9 +1932,396 @@ window.ompMobileOnResume = (elapsed) => {
   }
 };
 
+function nativeApi() {
+  const api = window.OmpNative;
+  return api && typeof api.getConfig === "function" ? api : null;
+}
+
+function readNativeConfig() {
+  const api = nativeApi();
+  if (!api) return null;
+  try {
+    const value = JSON.parse(api.getConfig());
+    return value && typeof value === "object" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function minutesToTime(value, fallback) {
+  const minutes = Number.isInteger(value) && value >= 0 && value < 24 * 60 ? value : fallback;
+  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+}
+
+function timeToMinutes(value) {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(String(value || ""));
+  if (!match) return -1;
+  const minutes = Number(match[1]) * 60 + Number(match[2]);
+  return minutes >= 0 && minutes < 24 * 60 ? minutes : -1;
+}
+
+function setTestResult(text, isError = false) {
+  const node = $("#settings-test-result");
+  node.textContent = text;
+  node.classList.toggle("error", isError);
+  node.classList.remove("hidden");
+}
+
+function populateNotificationSettings(cfg) {
+  const enabled = Boolean(cfg);
+  $("#settings-notify").checked = enabled ? cfg.notifications !== false : true;
+  const poll = $("#settings-poll");
+  const pollMs = enabled && Number(cfg.pollIntervalMs) > 0 ? String(cfg.pollIntervalMs) : "2000";
+  if (![...poll.options].some((option) => option.value === pollMs)) {
+    const option = document.createElement("option");
+    option.value = pollMs;
+    option.textContent = `${Math.round(Number(pollMs) / 1000)} 秒`;
+    poll.append(option);
+  }
+  poll.value = pollMs;
+  const dnd = enabled && Number.isInteger(cfg.dndStart) && cfg.dndStart >= 0
+    && Number.isInteger(cfg.dndEnd) && cfg.dndEnd >= 0;
+  $("#settings-dnd").checked = dnd;
+  $("#settings-dnd-start").value = minutesToTime(enabled ? cfg.dndStart : -1, 22 * 60);
+  $("#settings-dnd-end").value = minutesToTime(enabled ? cfg.dndEnd : -1, 8 * 60);
+  for (const selector of ["#settings-notify", "#settings-poll", "#settings-dnd", "#settings-dnd-start", "#settings-dnd-end"]) {
+    $(selector).disabled = !enabled;
+  }
+  $("#settings-notify-hint").textContent = enabled
+    ? "后台轮询读取当前会话状态，回合结束后发系统通知。"
+    : "PWA 没有后台轮询，通知只在 APK 中生效。";
+  updateDndEnabled();
+}
+
+function updateDndEnabled() {
+  const off = !nativeApi() || !$("#settings-dnd").checked;
+  $("#settings-dnd-start").disabled = off;
+  $("#settings-dnd-end").disabled = off;
+}
+
+function applyNotificationSettings() {
+  const api = nativeApi();
+  if (!api) return;
+  const dnd = $("#settings-dnd").checked;
+  try {
+    api.setNotificationsEnabled($("#settings-notify").checked);
+    api.setPollIntervalMs(Number($("#settings-poll").value) || 2000);
+    api.setDnd(
+      dnd ? timeToMinutes($("#settings-dnd-start").value) : -1,
+      dnd ? timeToMinutes($("#settings-dnd-end").value) : -1,
+    );
+  } catch {
+    // Older APKs may not expose every setter.
+  }
+}
+
+function populateAppearanceSettings() {
+  $("#settings-font").value = state.settings.font;
+  $("#settings-theme").value = state.settings.theme;
+  $("#settings-density").value = state.settings.density;
+}
+
+function populateBehaviorSettings() {
+  $("#settings-auto-resume").checked = state.settings.autoResume;
+  $("#settings-send").value = state.settings.send;
+  const select = $("#settings-cwd");
+  const roots = state.data?.roots || [];
+  const current = String(state.settings.cwd || "");
+  const known = roots.includes(current);
+  select.innerHTML = `<option value="">跟随最近会话所在目录</option>`
+    + roots.map((root) => `<option value="${escapeHtml(root)}">${escapeHtml(root)}</option>`).join("")
+    + (!known && current ? `<option value="${escapeHtml(current)}">${escapeHtml(current)}</option>` : "");
+  select.value = known || current ? current : "";
+}
+
+const BRIDGE_FIELDS = [
+  { key: "displayName", label: "主机显示名", type: "text" },
+  { key: "roots", label: "工作目录白名单（每行一个）", type: "lines" },
+  { key: "sessionDir", label: "会话目录", type: "text" },
+  { key: "terminal", label: "启用 Shell 终端", type: "checkbox" },
+  { key: "startTimeoutMs", label: "启动超时（毫秒）", type: "number" },
+  { key: "linkTimeoutMs", label: "取链接超时（毫秒）", type: "number" },
+  { key: "maxUploadBytes", label: "图片上传上限（字节）", type: "number" },
+  { key: "relayUrl", label: "Collab 中继地址", type: "text" },
+  { key: "collabWebUrl", label: "Collab Web 地址", type: "text" },
+  { key: "ompBin", label: "omp 可执行文件", type: "text" },
+  { key: "tmuxBin", label: "tmux 可执行文件", type: "text" },
+  { key: "deepseekApiKey", label: "DeepSeek API key", type: "password" },
+  { key: "deepseekBaseUrl", label: "DeepSeek API 地址", type: "text" },
+  { key: "usdCnyRate", label: "美元兑人民币汇率", type: "number" },
+  { key: "sessionEnv.OMP_PROFILE", label: "OMP_PROFILE", type: "text" },
+  { key: "sessionEnv.PI_CODING_AGENT_DIR", label: "PI_CODING_AGENT_DIR", type: "text" },
+];
+
+const BRIDGE_SOURCE_LABELS = {
+  env: "环境变量",
+  file: "配置文件",
+  default: "默认值",
+};
+
+function bridgeConfigValue(config, key) {
+  if (key.startsWith("sessionEnv.")) {
+    return config.values.sessionEnv?.[key.slice("sessionEnv.".length)] ?? "";
+  }
+  return config.values[key];
+}
+
+function bridgeConfigSource(config, key) {
+  if (key.startsWith("sessionEnv.")) return config.sources.sessionEnv || "default";
+  return config.sources[key] || "default";
+}
+
+function renderBridgeConfig() {
+  const form = $("#bridge-config-form");
+  const config = state.bridgeConfig;
+  if (!config) {
+    form.innerHTML = "";
+    $("#bridge-config-status").textContent = state.bridgeConfigError || "读取失败";
+    return;
+  }
+  $("#bridge-config-status").textContent = "环境变量优先于这里的值；改动需要重启 bridge 后生效。";
+  form.innerHTML = BRIDGE_FIELDS.map((field) => {
+    const source = bridgeConfigSource(config, field.key);
+    const locked = source === "env";
+    const value = bridgeConfigValue(config, field.key);
+    const label = `${escapeHtml(field.label)}<span class="source-badge source-${source}">${BRIDGE_SOURCE_LABELS[source] || source}</span>`;
+    const disabled = locked ? " disabled" : "";
+    if (field.type === "checkbox") {
+      return `<label class="switch-row"><input type="checkbox" data-bridge-key="${escapeHtml(field.key)}"${value ? " checked" : ""}${disabled} /><span>${label}</span></label>`;
+    }
+    if (field.type === "lines") {
+      const text = Array.isArray(value) ? value.join("\n") : String(value ?? "");
+      return `<label>${label}<textarea rows="3" data-bridge-key="${escapeHtml(field.key)}"${disabled}>${escapeHtml(text)}</textarea></label>`;
+    }
+    if (field.type === "password") {
+      const placeholder = config.hasDeepseekApiKey ? "已配置，留空不改" : "未配置";
+      const clear = config.hasDeepseekApiKey && !locked
+        ? `<label class="switch-row"><input type="checkbox" data-bridge-clear="${escapeHtml(field.key)}" /><span>清除已保存的 key</span></label>`
+        : "";
+      return `<label>${label}<input type="password" autocomplete="off" spellcheck="false" placeholder="${placeholder}" data-bridge-key="${escapeHtml(field.key)}"${disabled} /></label>${clear}`;
+    }
+    const inputType = field.type === "number" ? "number" : "text";
+    return `<label>${label}<input type="${inputType}" autocomplete="off" spellcheck="false" value="${escapeHtml(String(value ?? ""))}" data-bridge-key="${escapeHtml(field.key)}"${disabled} /></label>`;
+  }).join("");
+}
+
+async function loadBridgeConfig() {
+  const loadId = (state.bridgeLoadId || 0) + 1;
+  state.bridgeLoadId = loadId;
+  state.bridgeConfigError = "";
+  $("#bridge-config-status").textContent = "读取中…";
+  try {
+    const config = await api("/api/config");
+    if (state.bridgeLoadId !== loadId) return;
+    state.bridgeConfig = config;
+    renderBridgeConfig();
+  } catch (error) {
+    if (state.bridgeLoadId !== loadId) return;
+    if (error instanceof AuthError) return;
+    state.bridgeConfig = null;
+    state.bridgeConfigError = `读取失败：${error.message}`;
+    renderBridgeConfig();
+  }
+}
+
+function sameBridgeValue(field, input, config) {
+  if (field.type === "password") return false;
+  const original = bridgeConfigValue(config, field.key);
+  if (field.type === "checkbox") return input.checked === Boolean(original);
+  if (field.type === "lines") {
+    const next = input.value.split("\n").map((line) => line.trim()).filter(Boolean);
+    const previous = Array.isArray(original)
+      ? original
+      : [String(original ?? "")].filter(Boolean);
+    return next.length === previous.length && next.every((value, index) => value === previous[index]);
+  }
+  if (field.type === "number") return Number(input.value) === Number(original);
+  return input.value.trim() === String(original ?? "");
+}
+
+function collectBridgePatch() {
+  const patch = {};
+  for (const field of BRIDGE_FIELDS) {
+    const input = $(`[data-bridge-key="${field.key}"]`);
+    if (!input || input.disabled) continue;
+    if (field.type === "password") {
+      const clear = $(`[data-bridge-clear="${field.key}"]`)?.checked;
+      if (clear) {
+        patch[field.key] = "";
+        continue;
+      }
+      if (!input.value.trim()) {
+        // 留空表示保持当前 key。
+        continue;
+      }
+    }
+    if (sameBridgeValue(field, input, state.bridgeConfig)) continue;
+    if (field.type === "checkbox") {
+      patch[field.key] = input.checked;
+      continue;
+    }
+    if (field.type === "lines") {
+      patch[field.key] = input.value.split("\n").map((line) => line.trim()).filter(Boolean);
+      continue;
+    }
+    if (field.type === "number") {
+      if (String(input.value).trim() === "") continue;
+      patch[field.key] = Number(input.value);
+      continue;
+    }
+    patch[field.key] = input.value.trim();
+  }
+  const nested = {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (!key.startsWith("sessionEnv.")) continue;
+    delete patch[key];
+    nested[key.slice("sessionEnv.".length)] = value;
+  }
+  if (Object.keys(nested).length) patch.sessionEnv = nested;
+  return patch;
+}
+
+async function saveBridgeConfig() {
+  if (state.bridgeConfigSaving) return;
+  const patch = collectBridgePatch();
+  if (!Object.keys(patch).length) {
+    toast("没有可保存的参数", true);
+    return;
+  }
+  state.bridgeConfigSaving = true;
+  const button = $("#bridge-config-save");
+  button.disabled = true;
+  button.textContent = "保存中…";
+  try {
+    const result = await api("/api/config", {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    });
+    const ignored = result.ignoredByEnv?.length
+      ? `；${result.ignoredByEnv.join("、")} 由环境变量控制，未生效`
+      : "";
+    await loadBridgeConfig();
+    $("#bridge-config-status").textContent = `已保存${ignored}。重启 bridge 后生效。`;
+    $("#bridge-restart").classList.remove("hidden");
+    toast("参数已保存");
+  } catch (error) {
+    if (!(error instanceof AuthError)) toast(error.message, true);
+  } finally {
+    state.bridgeConfigSaving = false;
+    button.disabled = false;
+    button.textContent = "保存参数";
+  }
+}
+
+async function restartBridge() {
+  const confirmed = await showConfirm({
+    title: "重启 bridge",
+    message: "重启会中断当前连接，手机页面会在 bridge 回来后自动刷新。没有守护进程时 bridge 不会自行回来。",
+    confirmText: "重启",
+    tone: "danger",
+  });
+  if (!confirmed) return;
+  try {
+    await api("/api/config/restart", {
+      method: "POST",
+      body: JSON.stringify({ confirm: true }),
+    });
+  } catch (error) {
+    if (!(error instanceof AuthError)) toast(error.message, true);
+    return;
+  }
+  $("#bridge-config-status").textContent = "正在重启…";
+  const started = Date.now();
+  const timer = setInterval(async () => {
+    try {
+      const response = await fetch("/healthz", { cache: "no-store" });
+      if (response.ok) {
+        clearInterval(timer);
+        location.reload();
+        return;
+      }
+    } catch {
+      // Still restarting.
+    }
+    if (Date.now() - started > 40_000) {
+      clearInterval(timer);
+      $("#bridge-config-status").textContent = "bridge 没有重新上线，请检查守护进程。";
+    }
+  }, 1000);
+}
+
+async function testConnection() {
+  const token = $("#settings-token").value.trim();
+  if (!token) {
+    setTestResult("先填访问令牌", true);
+    return;
+  }
+  const native = nativeApi();
+  if (native && typeof native.testConnection === "function") {
+    setTestResult("测试中…");
+    try {
+      native.testConnection($("#settings-url").value.trim(), token);
+    } catch {
+      setTestResult("测试失败：原生桥接不可用", true);
+    }
+    return;
+  }
+  setTestResult("测试中…");
+  try {
+    const response = await fetch("/api/health", {
+      headers: { authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    const body = await response.json().catch(() => ({}));
+    if (response.ok) {
+      setTestResult(`连接正常，bridge ${body.version || ""}`.trim());
+    } else if (response.status === 401) {
+      setTestResult("令牌无效", true);
+    } else {
+      setTestResult(`连接失败（${response.status}）`, true);
+    }
+  } catch {
+    setTestResult("连接失败，请检查地址与网络", true);
+  }
+}
+
+window.ompNativeConnectionTest = (result) => {
+  let value = result;
+  try {
+    value = typeof result === "string" ? JSON.parse(result) : result;
+  } catch {
+    value = null;
+  }
+  if (value?.ok) {
+    setTestResult(`连接正常，bridge ${value.version || ""}`.trim());
+  } else {
+    setTestResult(`连接失败：${value?.error || "无法访问"}`, true);
+  }
+};
+
 function openSettings() {
+  const cfg = readNativeConfig();
+  state.nativeConfig = cfg;
   $("#settings-token").value = state.token;
+  const urlInput = $("#settings-url");
+  if (cfg) {
+    urlInput.value = cfg.url || `${location.origin}/`;
+    urlInput.disabled = false;
+    $("#settings-url-hint").classList.add("hidden");
+    $("#native-setup-button").classList.remove("hidden");
+  } else {
+    urlInput.value = `${location.origin}/`;
+    urlInput.disabled = true;
+    $("#settings-url-hint").classList.remove("hidden");
+    $("#native-setup-button").classList.add("hidden");
+  }
+  $("#settings-test-result").classList.add("hidden");
+  populateNotificationSettings(cfg);
+  populateAppearanceSettings();
+  populateBehaviorSettings();
+  $("#settings-overlay").scrollTop = 0;
   $("#settings-overlay").classList.remove("hidden");
+  void loadBridgeConfig();
 }
 
 function closeSettings() {
@@ -1928,6 +2401,7 @@ function saveToken(token) {
   state.token = value;
   state.data = null;
   state.autoStarting = false;
+  state.autoOpened = false;
   state.autoStartAttempted = false;
   state.autoStartError = "";
   state.creatingSession = false;
@@ -1955,6 +2429,7 @@ function logout() {
   state.token = "";
   state.data = null;
   state.autoStarting = false;
+  state.autoOpened = false;
   state.autoStartAttempted = false;
   state.autoStartError = "";
   state.creatingSession = false;
@@ -2018,20 +2493,86 @@ function wireEvents() {
   $("#refresh-button").addEventListener("click", refresh);
   $("#new-session-button").addEventListener("click", createSession);
 
-  $("#settings-button").addEventListener("click", () => {
-    if (window.OmpNative && typeof window.OmpNative.openSetup === "function") {
-      window.OmpNative.openSetup();
-      return;
-    }
-    openSettings();
-  });
+  $("#settings-button").addEventListener("click", openSettings);
   $("#settings-close").addEventListener("click", closeSettings);
   $("#settings-form").addEventListener("submit", (event) => {
     event.preventDefault();
-    saveToken($("#settings-token").value);
+    const token = $("#settings-token").value.trim();
+    if (!token) {
+      setTestResult("访问令牌不能为空", true);
+      return;
+    }
+    const cfg = state.nativeConfig;
+    if (cfg) {
+      const url = $("#settings-url").value.trim();
+      try {
+        if (typeof window.OmpNative.setToken === "function") {
+          window.OmpNative.setToken(token);
+        }
+        if (url && url !== cfg.url && typeof window.OmpNative.setUrl === "function") {
+          localStorage.setItem(TOKEN_KEY, token);
+          window.OmpNative.setUrl(url);
+          return;
+        }
+      } catch {
+        // Fall through to the web-only save.
+      }
+    }
+    saveToken(token);
     closeSettings();
   });
+  $("#settings-test").addEventListener("click", () => void testConnection());
+  $("#native-setup-button").addEventListener("click", () => {
+    try {
+      window.OmpNative?.openSetup?.();
+    } catch {
+      // Browser/PWA: no native bridge.
+    }
+  });
   $("#logout-button").addEventListener("click", logout);
+
+  $("#settings-font").addEventListener("change", (event) => {
+    updateSettings({ font: event.target.value });
+  });
+  $("#settings-theme").addEventListener("change", (event) => {
+    updateSettings({ theme: event.target.value });
+  });
+  $("#settings-density").addEventListener("change", (event) => {
+    updateSettings({ density: event.target.value });
+  });
+  $("#settings-auto-resume").addEventListener("change", (event) => {
+    updateSettings({ autoResume: event.target.checked });
+    if (event.target.checked) {
+      state.autoOpened = false;
+      maybeAutoOpenSession();
+    } else {
+      state.autoOpened = false;
+    }
+  });
+  $("#settings-send").addEventListener("change", (event) => {
+    updateSettings({ send: event.target.value });
+  });
+  $("#settings-cwd").addEventListener("change", (event) => {
+    updateSettings({ cwd: event.target.value });
+  });
+  $("#settings-notify").addEventListener("change", applyNotificationSettings);
+  $("#settings-poll").addEventListener("change", applyNotificationSettings);
+  $("#settings-dnd").addEventListener("change", () => {
+    updateDndEnabled();
+    applyNotificationSettings();
+  });
+  $("#settings-dnd-start").addEventListener("change", applyNotificationSettings);
+  $("#settings-dnd-end").addEventListener("change", applyNotificationSettings);
+  $("#bridge-config-form").addEventListener("change", (event) => {
+    const key = event.target.dataset?.bridgeClear;
+    if (!key) return;
+    const input = $(`[data-bridge-key="${key}"]`);
+    if (!input) return;
+    input.value = "";
+    input.disabled = event.target.checked;
+  });
+  $("#bridge-config-save").addEventListener("click", () => void saveBridgeConfig());
+  $("#bridge-restart").addEventListener("click", () => void restartBridge());
 
   $("#sessions").addEventListener("click", (event) => {
     const remove = event.target.closest("button[data-delete]");
@@ -2099,6 +2640,12 @@ function wireEvents() {
   });
   $("#chat-input").addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+    if (state.settings.send === "ctrl") {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      void sendChatPrompt();
+      return;
+    }
     const touch = (navigator.maxTouchPoints || 0) > 0
       || window.matchMedia?.("(pointer: coarse)")?.matches;
     if (touch) return;

@@ -22,6 +22,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Calendar;
 
 public class ConnectionService extends Service {
     private static final String CHANNEL_ID = "omp-connection";
@@ -35,7 +36,11 @@ public class ConnectionService extends Service {
     private static final String KEY_TOKEN = "bridge-token";
     private static final String KEY_SESSION = "current-session";
     private static final String KEY_LAST_NOTIFIED = "last-notified";
-    private static final long POLL_MS = 2000L;
+    private static final String KEY_NOTIFICATIONS = "notify-enabled";
+    private static final String KEY_POLL_MS = "poll-interval-ms";
+    private static final String KEY_DND_START = "dnd-start";
+    private static final String KEY_DND_END = "dnd-end";
+    private static final int DEFAULT_POLL_MS = 2000;
     private static final long STABLE_MS = 1500L;
     private static final int CONNECT_TIMEOUT_MS = 8000;
     private static final int READ_TIMEOUT_MS = 12000;
@@ -129,12 +134,19 @@ public class ConnectionService extends Service {
         if (monitorThread != null && monitorThread.isAlive()) return;
         monitorThread = new Thread(() -> {
             while (running && !Thread.currentThread().isInterrupted()) {
+                int interval = prefs.getInt(KEY_POLL_MS, DEFAULT_POLL_MS);
+                interval = Math.max(1000, Math.min(60_000, interval));
                 try {
-                    Thread.sleep(POLL_MS);
+                    Thread.sleep(interval);
                 } catch (InterruptedException error) {
                     return;
                 }
                 if (MainActivity.visible) {
+                    pendingSig = "";
+                    pendingVersion = "";
+                    continue;
+                }
+                if (!prefs.getBoolean(KEY_NOTIFICATIONS, true)) {
                     pendingSig = "";
                     pendingVersion = "";
                     continue;
@@ -219,12 +231,28 @@ public class ConnectionService extends Service {
                 return;
             }
             if (now - pendingAt < STABLE_MS) return;
+            if (inQuietHours()) {
+                // Do not replay messages that finished during the quiet window.
+                prefs.edit().putString(KEY_LAST_NOTIFIED, sig).apply();
+                pendingSig = "";
+                return;
+            }
             notifyCompletion(data.optString("title", ""), text);
             prefs.edit().putString(KEY_LAST_NOTIFIED, sig).apply();
             pendingSig = "";
         } finally {
             connection.disconnect();
         }
+    }
+
+    private boolean inQuietHours() {
+        int start = prefs.getInt(KEY_DND_START, -1);
+        int end = prefs.getInt(KEY_DND_END, -1);
+        if (start < 0 || end < 0 || start == end) return false;
+        Calendar now = Calendar.getInstance();
+        int minutes = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
+        if (start < end) return minutes >= start && minutes < end;
+        return minutes >= start || minutes < end;
     }
 
     private void notifyCompletion(String title, String text) {

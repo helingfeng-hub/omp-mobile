@@ -198,9 +198,11 @@ cat ~/.config/omp-remote/token
 
 ### 自动启动失败 / 504
 
-- 自动启动使用的是 `OMP_REMOTE_ROOTS` 的第一个目录；确认它存在且可写。
-- 常见原因是 omp 未登录模型，或 `omp collab` 连不上 relay。
-- 首次启动慢可以调大 `OMP_REMOTE_START_TIMEOUT_MS`，然后点页面上的“重试”。
+- 自动启动使用的是 `OMP_REMOTE_ROOTS` 的第一个目录。确认它存在且可写。
+- 常见原因是 omp 未登录模型，或 `omp collab` 连不上 relay。连接失败时错误响应会带出 omp 的 `Collab auto-start failed` 原因。
+- 首次启动慢可以调大 `OMP_REMOTE_START_TIMEOUT_MS`，然后点页面上的“重试”。这个设置只延长 bridge 的等待时间，改变不了 omp 自己的 relay 连接超时。
+- 怀疑 IPv6 不通时，分别执行 `curl -4 -sSI https://my.omp.sh/` 与 `curl -6 -sSI https://my.omp.sh/`。IPv4 返回 200 而 IPv6 超时，说明这台机器到 relay 的 IPv6 路径被丢弃，omp 按 DNS 顺序先连不通的 AAAA 记录。
+- 上述情况下，把运行 omp 的进程的 `PI_PROXY_COLLAB` 设为只解析 IPv4 的本地 CONNECT 代理，例如 `http://127.0.0.1:8899`。Linux 适配器下它是 bridge 进程的环境。WSL 适配器下 omp 在发行版内运行，变量要设在发行版里。该变量只影响 Collab 的 WebSocket 连接，模型请求不走代理。使用自定义 relay 时，把命令里的域名换成 `OMP_REMOTE_RELAY` 的主机名。
 
 ### 聊天区域空白
 

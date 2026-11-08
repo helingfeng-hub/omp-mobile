@@ -9,7 +9,7 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
-    <link rel="stylesheet" href="/styles.css?v=3.0.0.6" />
+    <link rel="stylesheet" href="/styles.css?v=3.0.0.8" />
     <title>omp 会话</title>
   </head>
   <body>
@@ -144,23 +144,101 @@
       </aside>
     </div>
 
-    <div id="settings-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-label="设置">
+    <div id="settings-overlay" class="overlay settings-overlay hidden" role="dialog" aria-modal="true" aria-label="设置">
       <header class="overlay-bar">
         <div><strong>设置</strong></div>
         <div class="overlay-actions">
           <button id="settings-close" class="icon-button" type="button" title="关闭">✕</button>
         </div>
       </header>
+
       <section class="panel settings-panel">
+        <h3 class="settings-heading">连接</h3>
         <form id="settings-form">
+          <label for="settings-url">bridge 地址</label>
+          <input id="settings-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://example.cn/" />
+          <p id="settings-url-hint" class="hint hidden">PWA 的地址由当前页面决定。要换地址，直接用浏览器打开新地址。</p>
           <label for="settings-token">访问令牌</label>
           <input id="settings-token" type="password" autocomplete="current-password" spellcheck="false" />
-          <button type="submit" class="primary">保存</button>
+          <div class="settings-actions">
+            <button id="settings-test" type="button" class="secondary">测试连接</button>
+            <button type="submit" class="primary">保存</button>
+          </div>
+          <p id="settings-test-result" class="hint hidden" role="status"></p>
         </form>
-        <button id="logout-button" type="button" class="danger">清除令牌</button>
+        <div class="settings-actions">
+          <button id="native-setup-button" type="button" class="secondary hidden">原生设置页</button>
+          <button id="logout-button" type="button" class="danger">清除令牌</button>
+        </div>
         <p class="hint">令牌只保存在本机，不会发送到会话中继。</p>
-        <p id="client-version" class="hint hidden"></p>
       </section>
+
+      <section id="notify-panel" class="panel settings-panel">
+        <h3 class="settings-heading">通知</h3>
+        <label class="switch-row"><input id="settings-notify" type="checkbox" /><span>回复完成后提醒</span></label>
+        <label for="settings-poll">后台轮询间隔</label>
+        <select id="settings-poll">
+          <option value="1000">1 秒</option>
+          <option value="2000">2 秒</option>
+          <option value="5000">5 秒</option>
+          <option value="15000">15 秒</option>
+          <option value="30000">30 秒</option>
+        </select>
+        <label class="switch-row"><input id="settings-dnd" type="checkbox" /><span>免打扰</span></label>
+        <div id="settings-dnd-times" class="settings-row">
+          <input id="settings-dnd-start" type="time" />
+          <span class="muted">到</span>
+          <input id="settings-dnd-end" type="time" />
+        </div>
+        <p id="settings-notify-hint" class="hint"></p>
+      </section>
+
+      <section class="panel settings-panel">
+        <h3 class="settings-heading">外观</h3>
+        <label for="settings-font">字号</label>
+        <select id="settings-font">
+          <option value="s">小</option>
+          <option value="m">标准</option>
+          <option value="l">大</option>
+        </select>
+        <label for="settings-theme">主题</label>
+        <select id="settings-theme">
+          <option value="dark">深色</option>
+          <option value="light">浅色</option>
+          <option value="auto">跟随系统</option>
+        </select>
+        <label for="settings-density">消息密度</label>
+        <select id="settings-density">
+          <option value="compact">紧凑</option>
+          <option value="normal">标准</option>
+          <option value="relaxed">宽松</option>
+        </select>
+      </section>
+
+      <section class="panel settings-panel">
+        <h3 class="settings-heading">行为</h3>
+        <label class="switch-row"><input id="settings-auto-resume" type="checkbox" /><span>连接后自动进入最近会话</span></label>
+        <label for="settings-cwd">新建会话目录</label>
+        <select id="settings-cwd"></select>
+        <label for="settings-send">发送快捷键</label>
+        <select id="settings-send">
+          <option value="enter">Enter 发送，Shift+Enter 换行</option>
+          <option value="ctrl">Ctrl+Enter 发送，Enter 换行</option>
+        </select>
+      </section>
+
+      <section class="panel settings-panel">
+        <h3 class="settings-heading">bridge 参数</h3>
+        <p id="bridge-config-status" class="hint">打开设置时读取。</p>
+        <form id="bridge-config-form"></form>
+        <div class="settings-actions">
+          <button id="bridge-config-save" type="button" class="primary">保存参数</button>
+          <button id="bridge-restart" type="button" class="danger">重启 bridge</button>
+        </div>
+        <p class="hint">参数写入 stateDir 下的 config.json，重启 bridge 后生效。环境变量优先于这里的值。</p>
+      </section>
+
+      <p id="client-version" class="hint hidden"></p>
     </div>
 
     <div id="confirm-overlay" class="confirm-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
@@ -176,6 +254,6 @@
 
     <div id="toast" class="toast hidden" role="status"></div>
 
-    <script type="module" src="/app.js?v=3.0.0.7"></script>
+    <script type="module" src="/app.js?v=3.0.0.11"></script>
   </body>
 </html>

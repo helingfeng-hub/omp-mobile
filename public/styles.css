@@ -1688,3 +1688,185 @@ button.danger {
 .live-text .live-align-left { text-align: left; }
 .live-text .live-align-right { text-align: right; }
 .live-text .live-align-center { text-align: center; }
+
+/* 设置面板 */
+.settings-overlay {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.settings-heading {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  color: var(--text);
+}
+
+.settings-panel form {
+  margin-bottom: 0;
+}
+
+.settings-panel select,
+.settings-panel textarea {
+  width: 100%;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: #0a0e15;
+  color: var(--text);
+  padding: 12px 13px;
+  outline: none;
+  font: inherit;
+}
+
+.settings-panel textarea {
+  min-height: 88px;
+  resize: vertical;
+}
+
+.settings-panel select:focus,
+.settings-panel textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgb(124 156 255 / 0.16);
+}
+
+.settings-panel input:disabled,
+.settings-panel select:disabled,
+.settings-panel textarea:disabled {
+  opacity: 0.55;
+}
+
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.settings-actions button {
+  flex: 1 1 140px;
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-row input[type="time"] {
+  flex: 1;
+}
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.switch-row input[type="checkbox"] {
+  width: auto;
+  flex: 0 0 auto;
+  accent-color: var(--accent);
+}
+
+.source-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.6;
+}
+
+.source-badge.source-env {
+  border-color: rgb(243 201 105 / 0.45);
+  color: var(--warning);
+}
+
+/* 字号与密度 */
+:root {
+  --font-scale: 1;
+  --density-scale: 1;
+}
+
+:root[data-font="s"] { --font-scale: 0.92; }
+:root[data-font="l"] { --font-scale: 1.14; }
+:root[data-density="compact"] { --density-scale: 0.72; }
+:root[data-density="relaxed"] { --density-scale: 1.35; }
+
+.live-msg { font-size: calc(14px * var(--font-scale)); }
+.live-thinking { font-size: calc(12px * var(--font-scale)); }
+.chat-composer textarea { font-size: calc(15px * var(--font-scale)); }
+.session-title { font-size: calc(15px * var(--font-scale)); }
+.drawer-title { font-size: calc(15px * var(--font-scale)); }
+.live-text .live-table { font-size: calc(12px * var(--font-scale)); }
+.live-text .live-pre { font-size: calc(12px * var(--font-scale)); }
+.live-text .live-code-lang { font-size: calc(10px * var(--font-scale)); }
+.live-text .live-h1 { font-size: calc(16px * var(--font-scale)); }
+.live-text .live-h2 { font-size: calc(15px * var(--font-scale)); }
+.live-text .live-h3 { font-size: calc(14px * var(--font-scale)); }
+.live-text .live-h4 { font-size: calc(13px * var(--font-scale)); }
+
+.chat-live-list { gap: calc(12px * var(--density-scale)); }
+.session-list { gap: calc(10px * var(--density-scale)); }
+.settings-panel { margin: calc(14px * var(--density-scale)); }
+
+/* 浅色主题 */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f6fb;
+  --panel: #ffffff;
+  --panel-2: #eef2f8;
+  --border: #d7dfea;
+  --border-strong: #b8c4d6;
+  --text: #172033;
+  --muted: #5c6880;
+  --accent: #2f5fdc;
+  --accent-strong: #2449a8;
+  --success: #167a52;
+  --warning: #8a6100;
+  --danger: #c02f45;
+  --shadow: 0 18px 50px rgb(20 30 50 / 0.1);
+}
+
+html[data-theme="light"],
+html[data-theme="light"] body {
+  background: radial-gradient(1100px 620px at 18% -12%, #dce7ff 0%, transparent 58%), var(--bg);
+}
+
+:root[data-theme="light"] .overlay {
+  background: var(--bg);
+}
+
+:root[data-theme="light"] .overlay-bar,
+:root[data-theme="light"] .ask-panel {
+  background: rgb(255 255 255 / 0.94);
+}
+
+:root[data-theme="light"] input,
+:root[data-theme="light"] select,
+:root[data-theme="light"] textarea {
+  background: #ffffff;
+}
+
+:root[data-theme="light"] button.primary,
+:root[data-theme="light"] .chat-send {
+  color: #ffffff;
+}
+
+:root[data-theme="light"] .chat-composer {
+  background: linear-gradient(to top, var(--bg) 72%, transparent);
+}
+
+:root[data-theme="light"] .toast {
+  background: #ffffff;
+}
+
+:root[data-theme="light"] .toast.error {
+  color: var(--danger);
+}

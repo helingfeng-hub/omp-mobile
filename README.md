@@ -29,9 +29,9 @@ omp mobile 是 omp 的远程控制面板：电脑上跑一个 bridge，手机经
 | 启动画面 | 冷启动短暂展示 omp mobile Logo，再进入会话列表 |
 | 远程控制 | 原生输入框发提示词；ask 提问直接显示选项，点选或自定义回答 |
 | 图片输入 | 原生输入框可选一张 JPEG、PNG 或 WebP，压缩后上传到 bridge，再由 omp 读取 |
-| 会话列表 | 显示主机名和会话标题；点任意会话；不是 bridge 托管、电脑上正在运行的会话先只读，停止后手机自动接管；已结束的会话直接恢复输入；手机创建的 tmux 会话右侧 ✕ 可停止并删除 |
+| 会话列表 | 显示主机名和会话标题；点任意会话；不是 bridge 托管、电脑上正在运行的会话先只读，托管 control 房间时提供进入房间的入口，停止后手机自动接管；已结束的会话直接恢复输入；手机创建的 tmux 会话右侧 ✕ 可停止并删除 |
 | 工作站会话 | 工作站缓存的历史会话也在同一个列表；恢复使用会话记录的 cwd，不需要手机重新创建，host 重建后自动刷新链接 |
-| 实时进度 | 运行中的会话显示只读实时进度；恢复后底部是原生输入框，多行自动增高，消息区独立滚动 |
+| 实时进度 | 运行中的会话显示只读实时进度，托管 control 房间时顶部“房间”按钮可进入房间发消息；恢复后底部是原生输入框，多行自动增高，消息区独立滚动 |
 | 连接提示 | 打开 Collab 房间时短暂显示连接提示；guest 加入提示 0.75 秒后隐藏 |
 | 文本复制 | 长按对话文本使用系统选择菜单，可选择复制、全选复制 |
 | 设置 | 主界面右上角齿轮；APK 打开原生连接设置，可点“返回主界面”回到原页面 |
@@ -155,7 +155,7 @@ flowchart LR
 
 从工作站历史会话继续时，链路是：
 
-1. 手机点会话；bridge 判断该会话是否仍在电脑上运行。有 host，或会话文件仍被打开，或最后一条事件还不是 `session_exit`，手机进入只读实时视图，不启动 writer。
+1. 手机点会话；bridge 判断该会话是否仍在电脑上运行。有 host，或会话文件仍被打开，或最后一条事件还不是 `session_exit`，手机进入只读实时视图，不启动 writer。若该 host 的 access 为 control，顶部出现“房间”按钮，进入 Collab 控制房间发消息；host 只共享 view 或没有 host 时保持只读并说明原因。
 2. 电脑上的会话结束后，omp 写入 `session_exit`；手机检测到文件已结束且没有进程占用，自动 `POST /api/sessions {resume: "<sessionId>"}`。
 3. bridge 读取该会话的 cwd，确认会话已结束且没有被占用，在 tmux 里运行 `omp --config <overlay> --cwd <cwd> --resume=<sessionId>`。
 4. bridge 等到该 `sessionId` 对应的 host 出现；手机从只读视图自动切到原生输入框。
@@ -165,7 +165,7 @@ flowchart LR
 - **bridge 只监听 loopback**，公网只到云端 Nginx 的 443，由 frp 转发；不要把 8787 暴露到公网。
 - **API token 是第二道门**。它保存在手机 localStorage；共用设备或录屏时注意。
 - **原生输入框等于电脑的远程执行权限。** 提示词经 bridge 直接注入 tmux，不是 Collab guest，能触发 host 的所有工具；远程使用时按下面的方式收紧 omp 审批。
-- **Collab control 链接也等于远程执行权限。** 只围观就用 view 链接；手机打开 Collab 时按会话状态取 control 或 view。
+- **Collab control 链接也等于远程执行权限。** 只围观就用 view 链接；手机对托管 control 房间的工作站会话申请 control，其余情况取 view。
 - **远程使用时收紧 omp 审批**：
 
   ```bash
@@ -289,7 +289,7 @@ loginctl enable-linger "$USER"      # 注销后继续运行
 | POST | `/api/sessions` | `{cwd}` 新建 tmux + omp；`{resume}` 恢复工作站会话；运行中返回 409 `session_in_use` |
 | DELETE | `/api/sessions/:name` | 停止会话 |
 | POST | `/api/sessions/:name/stop` | 停止会话，与 DELETE 等价，供只支持 POST 的客户端使用 |
-| GET | `/api/sessions/:name/link?access=control\|view` | 取 Collab 链接 |
+| GET | `/api/sessions/:name/link?access=control\|view` | 取 Collab 链接；ws 会话请求 control 时 host 必须共享 control 权限，否则返回 409 `collab_access_unavailable` |
 | GET | `/api/sessions/:name/status` | 会话当前的模型与上下文占用 |
 | POST | `/api/sessions/:name/image` | 原始图片字节，`Content-Type` 为 `image/jpeg`、`image/png` 或 `image/webp`，返回保存路径 |
 | POST | `/api/sessions/:name/prompt` | `{text, image?}`，把提示词和可选图片注入该 tmux 会话 |
@@ -350,7 +350,7 @@ deploy/         systemd 示例
 ## 已知边界
 
 - 电脑休眠/关机时无法远程冷启动。
-- 不是由本 bridge 托管的电脑端会话，手机只读。bridge 用 host、会话文件句柄和最后事件 `session_exit` 判断；近期没有结束标记的会话按运行中处理，超过 7 天按已放弃处理。会话正常结束后手机自动恢复并取得输入。
+- 不是由本 bridge 托管的电脑端会话，默认只读。bridge 用 host、会话文件句柄和最后事件 `session_exit` 判断；近期没有结束标记的会话按运行中处理，超过 7 天按已放弃处理。会话正常结束后手机自动恢复并取得输入。若该会话在电脑上执行了 `/collab`，或启动前把 `collab.autoStart` 设为 `control`，手机会提供进入控制房间的入口，消息在房间输入框里发送，由原 omp 进程处理；host 只共享 view 或没有开房间时保持只读。
 - 手机接管后不要再在电脑上向同一会话输入，否则两个 omp 进程会同时写会话文件。
 - 原生输入框通过 tmux 直接输入 host，能执行 `/model`、`/compact`、`!` 等 host-only 命令；ask 提问会在会话页底部原生显示，点选或输入答案后提交。其它类型的确认弹窗仍只在电脑端 TUI 处理。
 - markdown 表格会渲染成原生 HTML 表格；代码和图示用等宽块显示。mermaid/svg 不渲染成图，仍以源码块展示。

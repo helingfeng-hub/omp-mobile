@@ -48,7 +48,7 @@ function setup({ exit = true } = {}) {
   return { config, stateDir, root, sessionDir, sessionId, file };
 }
 
-function host(sessionId, cwd, startedAt) {
+function host(sessionId, cwd, startedAt, access = "control") {
   return {
     instanceId: `instance-${sessionId}`,
     generation: 1,
@@ -62,7 +62,7 @@ function host(sessionId, cwd, startedAt) {
     relayConnected: true,
     inputRequired: false,
     busy: false,
-    access: "control",
+    access,
     pid: 12345,
   };
 }
@@ -90,7 +90,22 @@ function fakeAdapter(config, { inUse = false } = {}) {
     async listSessions() {
       return [];
     },
-    async runOmp() {
+    async runOmp(args) {
+      if (args[0] === "collab" && args[1] === "link") {
+        const instanceId = args[2];
+        const access = args.includes("--view") ? "view" : "control";
+        return {
+          stdout: JSON.stringify({
+            version: 1,
+            instanceId,
+            generation: 1,
+            access,
+            url: "https://my.omp.sh/#test",
+          }),
+          stderr: "",
+          code: 0,
+        };
+      }
       return {
         stdout: JSON.stringify({ version: 1, hosts: started ? hosts : [] }),
         stderr: "",
@@ -205,6 +220,82 @@ test("workstation sessions stay read-only while a host is running", async () => 
     assert.equal(entry.running, true);
     assert.equal(entry.readOnly, true);
     assert.equal(entry.canPrompt, false);
+    assert.equal(entry.canMessage, true);
+  } finally {
+    cleanup(env);
+  }
+});
+
+test("workstation sessions cannot message when the host only shares view", async () => {
+  const env = setup();
+  const adapter = fakeAdapter(env.config);
+  adapter.setStarted(true);
+  adapter.setHosts([host(env.sessionId, env.root, Date.now(), "view")]);
+  const manager = new SessionManager(env.config, adapter);
+  try {
+    const entry = (await manager.workstationSessions()).find((item) => item.id === env.sessionId);
+    assert.equal(entry.readOnly, true);
+    assert.equal(entry.canMessage, false);
+    assert.equal(entry.host.access, "view");
+  } finally {
+    cleanup(env);
+  }
+});
+
+test("workstation sessions cannot message without a host", async () => {
+  const env = setup();
+  const manager = new SessionManager(env.config, fakeAdapter(env.config));
+  try {
+    const entry = (await manager.workstationSessions()).find((item) => item.id === env.sessionId);
+    assert.equal(entry.readOnly, true);
+    assert.equal(entry.canMessage, false);
+    assert.equal(entry.host, null);
+  } finally {
+    cleanup(env);
+  }
+});
+
+test("workstation control link is refused when the host only shares view", async () => {
+  const env = setup();
+  const adapter = fakeAdapter(env.config);
+  adapter.setStarted(true);
+  adapter.setHosts([host(env.sessionId, env.root, Date.now(), "view")]);
+  const manager = new SessionManager(env.config, adapter);
+  try {
+    await assert.rejects(
+      () => manager.link(`ws:${env.sessionId}`, "control"),
+      (error) => error.status === 409 && error.code === "collab_access_unavailable",
+    );
+    const view = await manager.link(`ws:${env.sessionId}`, "view");
+    assert.equal(view.access, "view");
+  } finally {
+    cleanup(env);
+  }
+});
+
+test("workstation control link is granted for a control host", async () => {
+  const env = setup();
+  const adapter = fakeAdapter(env.config);
+  adapter.setStarted(true);
+  adapter.setHosts([host(env.sessionId, env.root, Date.now())]);
+  const manager = new SessionManager(env.config, adapter);
+  try {
+    const link = await manager.link(`ws:${env.sessionId}`, "control");
+    assert.equal(link.access, "control");
+    assert.equal(link.url, "https://my.omp.sh/#test");
+  } finally {
+    cleanup(env);
+  }
+});
+
+test("workstation link refuses a session without a host", async () => {
+  const env = setup();
+  const manager = new SessionManager(env.config, fakeAdapter(env.config));
+  try {
+    await assert.rejects(
+      () => manager.link(`ws:${env.sessionId}`, "control"),
+      (error) => error.status === 409 && error.code === "collab_not_ready",
+    );
   } finally {
     cleanup(env);
   }

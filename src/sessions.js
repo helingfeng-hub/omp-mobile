@@ -162,6 +162,7 @@ export class SessionManager {
         running: Boolean(activeHost) || !ended,
         ended,
         canPrompt: false,
+        canMessage: Boolean(activeHost && activeHost.access === "control"),
         readOnly: true,
       };
     });
@@ -412,6 +413,13 @@ export class SessionManager {
         "this workstation session is not hosting a collab room",
         409,
         "collab_not_ready",
+      );
+    }
+    if (access === "control" && host.access !== "control") {
+      throw new AppError(
+        "这个会话只共享了查看权限，不能在手机上发送消息",
+        409,
+        "collab_access_unavailable",
       );
     }
     return linkForHost(this.adapter, host.instanceId, access);

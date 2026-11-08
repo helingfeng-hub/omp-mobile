@@ -251,6 +251,7 @@ test("state and live expose read-only workstation sessions", async () => {
         parent: null,
         fork: false,
         updatedAt: 1793242000000,
+        canMessage: true,
         readOnly: true,
       }];
     },
@@ -277,6 +278,7 @@ test("state and live expose read-only workstation sessions", async () => {
     assert.equal(state.workstationSessions.length, 1);
     assert.equal(state.workstationSessions[0].name, "ws:session-id");
     assert.equal(state.workstationSessions[0].readOnly, true);
+    assert.equal(state.workstationSessions[0].canMessage, true);
 
     const liveResponse = await fetch(`${base}/api/live?session=ws:session-id`, { headers });
     assert.equal(liveResponse.status, 200);
@@ -284,6 +286,48 @@ test("state and live expose read-only workstation sessions", async () => {
     assert.equal(live.readOnly, true);
     assert.equal(live.title, "工作站标题");
     assert.equal(live.items[0].text, "只读输出");
+  } finally {
+    await app.stop();
+    fs.rmSync(stateDir, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("link route forwards control and view access for workstation sessions", async () => {
+  const { config, stateDir, root } = temporaryConfig();
+  const adapter = fakeAdapter(config);
+  const seen = [];
+  const manager = {
+    async refresh() {
+      return [];
+    },
+    async link(name, access) {
+      seen.push({ name, access });
+      return {
+        url: "https://my.omp.sh/#test",
+        access,
+        instanceId: "instance-session-id",
+        generation: 1,
+      };
+    },
+  };
+  const app = await createServer(config, { adapter, manager });
+  const addr = await app.start();
+  const base = `http://127.0.0.1:${addr.port}`;
+  const headers = { authorization: "Bearer test-token" };
+  try {
+    const control = await fetch(`${base}/api/sessions/ws:session-id/link?access=control`, { headers });
+    assert.equal(control.status, 200);
+    assert.equal((await control.json()).access, "control");
+
+    const view = await fetch(`${base}/api/sessions/ws:session-id/link?access=view`, { headers });
+    assert.equal(view.status, 200);
+    assert.equal((await view.json()).access, "view");
+
+    assert.deepEqual(seen, [
+      { name: "ws:session-id", access: "control" },
+      { name: "ws:session-id", access: "view" },
+    ]);
   } finally {
     await app.stop();
     fs.rmSync(stateDir, { recursive: true, force: true });

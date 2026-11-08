@@ -498,6 +498,32 @@ function liveContextLabel(context) {
   return percent === null ? `上下文 ${head}` : `上下文 ${head} · ${percent}%`;
 }
 
+function readOnlyText(session) {
+  if (!session?.readOnly) return { label: "", detail: "" };
+  if (session.kind !== "workstation") {
+    return {
+      label: "只读",
+      detail: "这个会话文件已被另一个 omp 实例接管，手机不能输入。",
+    };
+  }
+  if (session.canMessage) {
+    return {
+      label: "可发消息",
+      detail: "电脑上运行。点“房间”进入 Collab 房间发消息，消息由原 omp 进程处理。",
+    };
+  }
+  if (session.host) {
+    return {
+      label: "只读",
+      detail: "这个会话只共享了查看权限，手机不能发消息。",
+    };
+  }
+  return {
+    label: "只读",
+    detail: "这个会话没有开启 Collab。在电脑上的会话里执行 /collab 后，手机才能发消息。",
+  };
+}
+
 function updateChatMeta() {
   const label = $("#chat-current-meta");
   if (!label) return;
@@ -517,9 +543,10 @@ function updateChatMeta() {
   } else if (!session.readOnly) {
     context = contextLabel();
   }
-  const text = [session.readOnly ? "只读" : "", model, context].filter(Boolean).join(" · ");
+  const readOnly = readOnlyText(session);
+  const text = [readOnly.label, model, context].filter(Boolean).join(" · ");
   label.textContent = text;
-  label.title = text;
+  label.title = readOnly.detail ? `${text}\n${readOnly.detail}` : text;
 }
 
 function stopChatStatus() {
@@ -853,8 +880,8 @@ function renderWorkstationSession(session) {
   const tone = resuming ? "warn" : running ? "muted" : "ok";
   const hint = resuming
     ? "正在电脑上启动…"
-    : `${updated ? `更新：${escapeHtml(updated)} · ` : ""}${running ? "电脑上运行中 · 点击查看" : "点击打开"}`;
-  const stateLabel = resuming ? "启动中" : running ? "查看" : "打开";
+    : `${updated ? `更新：${escapeHtml(updated)} · ` : ""}${running ? (session.canMessage ? "电脑上运行中 · 可发消息" : "电脑上运行中 · 点击查看") : "点击打开"}`;
+  const stateLabel = resuming ? "启动中" : running ? (session.canMessage ? "可发消息" : "查看") : "打开";
   return `
     <div class="session-card workstation${active}${resuming ? " disabled" : ""}">
       <button type="button" class="session-open" data-open="${escapeHtml(session.name)}"${resuming ? " disabled" : ""}>
@@ -931,7 +958,7 @@ function renderDrawer() {
       const updated = session.updatedAt ? formatRelative(session.updatedAt) : "";
       const resuming = state.resumingSession === session.id;
       const running = Boolean(session.running);
-      const meta = resuming ? "启动中…" : running ? "电脑上运行 · 查看" : "点击打开";
+      const meta = resuming ? "启动中…" : running ? (session.canMessage ? "电脑上运行 · 可发消息" : "电脑上运行 · 查看") : "点击打开";
       return `
         <div class="drawer-session${active}">
           <button type="button" class="drawer-open" data-switch="${escapeHtml(session.name)}"${resuming ? " disabled" : ""}>
@@ -992,6 +1019,7 @@ function render() {
   updateChatTitle();
   updateChatMeta();
   updateChatStop();
+  updateChatCollab();
 }
 
 function validChatUrl(raw) {
@@ -1051,6 +1079,7 @@ async function openChat(name) {
   state.chatUrl = null;
   state.chatGeneration = null;
   state.chatLinkRefreshing = false;
+  updateChatCollab();
   state.live = null;
   state.liveVersion = "";
   state.liveIdleTicks = 0;
@@ -1579,6 +1608,22 @@ async function sendChatPrompt() {
   }
 }
 
+function collabAccess(session) {
+  if (!session) return "view";
+  return session.canMessage || !session.readOnly ? "control" : "view";
+}
+
+function updateChatCollab() {
+  const button = $("#chat-collab");
+  if (!button) return;
+  const session = state.chatSession ? findAnySession(state.chatSession) : null;
+  const visible = Boolean(session && (session.canMessage || state.collabOpen));
+  button.classList.toggle("hidden", !visible);
+  button.classList.toggle("active", state.collabOpen);
+  button.textContent = state.collabOpen ? "实时" : "房间";
+  button.title = state.collabOpen ? "回到实时消息" : "打开 Collab 房间发送消息";
+}
+
 async function openCollabView() {
   const name = state.chatSession;
   const session = name ? findAnySession(name) : null;
@@ -1594,16 +1639,14 @@ async function openCollabView() {
   resetChatImage();
   const overlay = $("#chat-overlay");
   overlay.classList.add("collab");
-  $("#chat-collab").textContent = "实时";
-  $("#chat-collab").title = "回到实时消息";
   $("#chat-back").title = "返回实时消息";
-  $("#chat-collab").classList.add("active");
+  updateChatCollab();
   $("#chat-frame").src = "about:blank";
   showChatConnecting(false);
   updateComposerState();
   updateComposerHeight();
   try {
-    const access = session.readOnly ? "view" : "control";
+    const access = collabAccess(session);
     const link = await api(`/api/sessions/${encodeURIComponent(name)}/link?access=${access}`);
     if (!state.collabOpen || state.chatSession !== name) return;
     const url = validChatUrl(link.url);
@@ -1627,10 +1670,8 @@ function closeCollabView() {
   $("#chat-frame").src = "about:blank";
   hideChatConnecting();
   $("#chat-overlay").classList.remove("collab");
-  $("#chat-collab").textContent = "Collab";
-  $("#chat-collab").title = "打开 Collab 房间";
   $("#chat-back").title = "返回主页";
-  $("#chat-collab").classList.remove("active");
+  updateChatCollab();
   const session = state.chatSession ? findAnySession(state.chatSession) : null;
   setComposerVisible(Boolean(session) && !session.readOnly);
   if (session && !session.readOnly) autoGrowComposer();
@@ -1723,6 +1764,7 @@ function closeChat() {
   state.livePinned = true;
   updateChatTitle();
   updateChatMeta();
+  updateChatCollab();
   render();
 }
 
@@ -1744,7 +1786,7 @@ function refreshChatLinkIfStale() {
 async function refreshChatLink(force) {
   if (!state.collabOpen || !state.chatSession || state.chatLinkRefreshing) return;
   const name = state.chatSession;
-  const access = findAnySession(name)?.readOnly ? "view" : "control";
+  const access = collabAccess(findAnySession(name));
   state.chatLinkRefreshing = true;
   try {
     const link = await api(`/api/sessions/${encodeURIComponent(name)}/link?access=${access}`);
@@ -2059,6 +2101,9 @@ function wireEvents() {
       return;
     }
     closeChat();
+  });
+  $("#chat-collab")?.addEventListener("click", () => {
+    void openCollabView();
   });
   $("#chat-stop")?.addEventListener("click", () => {
     void stopChatSession();

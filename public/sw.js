@@ -1,8 +1,8 @@
-const CACHE = "omp-mobile-v3.0.0-21";
+const CACHE = "omp-mobile-v3.0.0-22";
 const ASSETS = [
   "/",
-  "/app.js?v=3.0.0.10",
-  "/styles.css?v=3.0.0.7",
+  "/app.js?v=3.0.0.11",
+  "/styles.css?v=3.0.0.8",
   "/manifest.webmanifest",
   "/icons/icon.svg",
   "/icons/omp.svg",
@@ -34,7 +34,8 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/ws/")) return;
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/ws/")
+    || url.pathname === "/healthz") return;
 
   if (request.mode === "navigate") {
     event.respondWith(

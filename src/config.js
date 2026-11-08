@@ -44,9 +44,9 @@ function readOrCreateToken(stateDir, explicit) {
 function splitRoots(value) {
   if (!value) return [];
   // Accept the platform delimiter and commas, so a Windows env can list WSL paths.
-  return String(value)
-    .split(/[;,]/)
-    .map((item) => item.trim())
+  const items = Array.isArray(value) ? value : String(value).split(/[;,]/);
+  return items
+    .map((item) => String(item).trim())
     .filter(Boolean);
 }
 
@@ -182,10 +182,9 @@ function normalizeConfigField(key, field, raw) {
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
         throw invalidConfig("sessionEnv 必须是对象");
       }
-      const allowed = ["OMP_PROFILE", "PI_CODING_AGENT_DIR"];
       const value = {};
       for (const [name, item] of Object.entries(raw)) {
-        if (!allowed.includes(name)) throw invalidConfig(`sessionEnv 不支持 ${name}`);
+        if (!SESSION_ENV_KEYS.includes(name)) throw invalidConfig(`sessionEnv 不支持 ${name}`);
         if (item === null || item === "") continue;
         if (typeof item !== "string") throw invalidConfig(`sessionEnv.${name} 必须是字符串`);
         value[name] = item.trim();
@@ -310,7 +309,7 @@ export function loadConfig(env = process.env, overrides = {}) {
   const fileSessionEnv = merged.sessionEnv && typeof merged.sessionEnv === "object"
     ? merged.sessionEnv
     : {};
-  for (const key of ["OMP_PROFILE", "PI_CODING_AGENT_DIR"]) {
+  for (const key of SESSION_ENV_KEYS) {
     if (env[key]) {
       sessionEnv[key] = env[key];
     } else if (typeof fileSessionEnv[key] === "string" && fileSessionEnv[key].trim()) {

@@ -67,8 +67,14 @@ const SETTINGS_CHOICES = {
   send: ["enter", "ctrl"],
 };
 
+function defaultSendMode() {
+  const touch = (navigator.maxTouchPoints || 0) > 0
+    || window.matchMedia?.("(pointer: coarse)")?.matches;
+  return touch ? "ctrl" : "enter";
+}
+
 function readSettings() {
-  const settings = { ...SETTINGS_DEFAULTS };
+  const settings = { ...SETTINGS_DEFAULTS, send: defaultSendMode() };
   try {
     const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
     if (raw && typeof raw === "object" && !Array.isArray(raw)) {
@@ -2234,7 +2240,7 @@ async function restartBridge() {
   const started = Date.now();
   const timer = setInterval(async () => {
     try {
-      const response = await fetch("/healthz", { cache: "no-store" });
+      const response = await fetch(`/healthz?t=${Date.now()}`, { cache: "no-store" });
       if (response.ok) {
         clearInterval(timer);
         location.reload();
@@ -2651,9 +2657,6 @@ function wireEvents() {
       void sendChatPrompt();
       return;
     }
-    const touch = (navigator.maxTouchPoints || 0) > 0
-      || window.matchMedia?.("(pointer: coarse)")?.matches;
-    if (touch) return;
     event.preventDefault();
     void sendChatPrompt();
   });

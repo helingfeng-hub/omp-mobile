@@ -1862,3 +1862,11 @@ html[data-theme="light"] body {
 :root[data-theme="light"] .chat-composer {
   background: linear-gradient(to top, var(--bg) 72%, transparent);
 }
+
+:root[data-theme="light"] .toast {
+  background: #ffffff;
+}
+
+:root[data-theme="light"] .toast.error {
+  color: var(--danger);
+}

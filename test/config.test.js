@@ -73,6 +73,7 @@ test("GET /api/config reports values and sources without the token", async () =>
     assert.equal(response.status, 200);
     const body = await response.json();
     assert.equal(body.values.displayName, "test-host");
+    assert.equal(body.values.adapter, config.adapterKind);
     assert.deepEqual(body.values.roots, [root]);
     assert.equal(body.values.terminal, false);
     assert.equal(body.sources.displayName, "env");
@@ -176,6 +177,21 @@ test("PUT /api/config updates one sessionEnv name without dropping the other", a
   });
   saved = JSON.parse(fs.readFileSync(path.join(stateDir, "config.json"), "utf8"));
   assert.deepEqual(saved.sessionEnv, { PI_CODING_AGENT_DIR: "/tmp/agent" });
+});
+
+test("roots containing a comma survive a reload", async () => {
+  const { config, stateDir } = temporaryConfig();
+  const unusual = "/tmp/omp,root";
+  await withServer(config, async ({ base }) => {
+    const response = await fetch(`${base}/api/config`, {
+      method: "PUT",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ roots: [unusual] }),
+    });
+    assert.equal(response.status, 200);
+  });
+  const reloaded = loadConfig({ OMP_REMOTE_STATE_DIR: stateDir, OMP_REMOTE_TOKEN: "test-token" });
+  assert.deepEqual(reloaded.roots, [unusual]);
 });
 
 test("PUT /api/config rejects a zero exchange rate", async () => {

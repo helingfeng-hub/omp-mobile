@@ -9,7 +9,7 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
-    <link rel="stylesheet" href="/styles.css?v=3.0.0.7" />
+    <link rel="stylesheet" href="/styles.css?v=3.0.0.8" />
     <title>omp 会话</title>
   </head>
   <body>
@@ -233,7 +233,7 @@
         <form id="bridge-config-form"></form>
         <div class="settings-actions">
           <button id="bridge-config-save" type="button" class="primary">保存参数</button>
-          <button id="bridge-restart" type="button" class="danger hidden">重启 bridge</button>
+          <button id="bridge-restart" type="button" class="danger">重启 bridge</button>
         </div>
         <p class="hint">参数写入 stateDir 下的 config.json，重启 bridge 后生效。环境变量优先于这里的值。</p>
       </section>
@@ -254,6 +254,6 @@
 
     <div id="toast" class="toast hidden" role="status"></div>
 
-    <script type="module" src="/app.js?v=3.0.0.10"></script>
+    <script type="module" src="/app.js?v=3.0.0.11"></script>
   </body>
 </html>

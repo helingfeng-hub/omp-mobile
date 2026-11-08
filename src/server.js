@@ -98,7 +98,7 @@ const PUBLIC_CONFIG = {
   sessionDir: "sessionDir",
   host: "host",
   port: "port",
-  adapter: "adapter",
+  adapter: "adapterKind",
   wslDistro: "wslDistro",
   relayUrl: "relayUrl",
   collabWebUrl: "collabWebUrl",

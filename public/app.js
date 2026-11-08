@@ -502,7 +502,7 @@ function readOnlyText(session) {
   if (!session?.readOnly) return { label: "", detail: "" };
   if (session.kind !== "workstation") {
     return {
-      label: "只读",
+      label: "只读 · 已被接管",
       detail: "这个会话文件已被另一个 omp 实例接管，手机不能输入。",
     };
   }
@@ -514,12 +514,12 @@ function readOnlyText(session) {
   }
   if (session.host) {
     return {
-      label: "只读",
+      label: "只读 · 仅查看权限",
       detail: "这个会话只共享了查看权限，手机不能发消息。",
     };
   }
   return {
-    label: "只读",
+    label: "只读 · 未开启 Collab",
     detail: "这个会话没有开启 Collab。在电脑上的会话里执行 /collab 后，手机才能发消息。",
   };
 }

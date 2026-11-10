@@ -155,7 +155,7 @@ flowchart LR
 
 从工作站历史会话继续时，链路是：
 
-1. 手机点会话。bridge 判断该会话是否仍在电脑上运行。有 host，或会话文件仍被打开，或最后一条事件还不是 `session_exit`，手机进入只读实时视图，不启动 writer。若该 host 的 access 为 control，顶部出现“房间”按钮，进入 Collab 控制房间发消息。host 只共享 view 或没有 host 时保持只读并说明原因。
+1. 手机点会话。bridge 判断该会话是否仍在电脑上运行。有 active host，或会话文件仍被 omp 进程打开，手机进入只读实时视图，不启动 writer。若该 host 的 access 为 control，顶部出现“房间”按钮，进入 Collab 控制房间发消息。host 只共享 view 或没有 host 时保持只读并说明原因。
 2. 电脑上的会话结束后，omp 写入 `session_exit`；手机检测到文件已结束且没有进程占用，自动 `POST /api/sessions {resume: "<sessionId>"}`。
 3. bridge 读取该会话的 cwd，确认会话已结束且没有被占用，在 tmux 里运行 `omp --config <overlay> --cwd <cwd> --resume=<sessionId>`。
 4. bridge 等到该 `sessionId` 对应的 host 出现；手机从只读视图自动切到原生输入框。
@@ -367,7 +367,7 @@ deploy/         systemd 示例
 ## 已知边界
 
 - 电脑休眠/关机时无法远程冷启动。
-- 不是由本 bridge 托管的电脑端会话，默认只读。bridge 用 host、会话文件句柄和最后事件 `session_exit` 判断。近期没有结束标记的会话按运行中处理，超过 7 天按已放弃处理。会话正常结束后手机自动恢复并取得输入。若该会话在电脑上执行了 `/collab`，或启动前把 `collab.autoStart` 设为 `control`，手机会提供进入控制房间的入口，消息在房间输入框里发送，由原 omp 进程处理。host 只共享 view 或没有开房间时保持只读。
+- 不是由本 bridge 托管的电脑端会话，默认只读。bridge 用 active host，或者会话文件是否仍被 omp 进程打开，判断运行中。没有进程占用且没有结束标记的会话不再算运行中，超过 7 天按已放弃处理。会话正常结束后手机自动恢复并取得输入。若该会话在电脑上执行了 `/collab`，或启动前把 `collab.autoStart` 设为 `control`，手机会提供进入控制房间的入口，消息在房间输入框里发送，由原 omp 进程处理。host 只共享 view 或没有开房间时保持只读。
 - 手机接管后不要再在电脑上向同一会话输入，否则两个 omp 进程会同时写会话文件。
 - 原生输入框通过 tmux 直接输入 host，能执行 `/model`、`/compact`、`!` 等 host-only 命令；ask 提问会在会话页底部原生显示，点选或输入答案后提交。其它类型的确认弹窗仍只在电脑端 TUI 处理。
 - markdown 表格会渲染成原生 HTML 表格；代码和图示用等宽块显示。mermaid/svg 不渲染成图，仍以源码块展示。

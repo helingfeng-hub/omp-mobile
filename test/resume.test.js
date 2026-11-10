@@ -314,17 +314,14 @@ test("workstation live exposes whether the session file is still open", async ()
   }
 });
 
-test("unfinished sessions stay read-only and cannot be resumed", async () => {
+test("unfinished sessions without a process are not running", async () => {
   const env = setup({ exit: false });
   const manager = new SessionManager(env.config, fakeAdapter(env.config));
   try {
     const entry = (await manager.workstationSessions()).find((item) => item.id === env.sessionId);
-    assert.equal(entry.running, true);
+    assert.equal(entry.running, false);
+    assert.equal(entry.inUse, false);
     assert.equal(entry.readOnly, true);
-    await assert.rejects(
-      () => manager.resumeWorkstation(env.sessionId),
-      (error) => error.status === 409 && error.code === "session_in_use",
-    );
   } finally {
     cleanup(env);
   }

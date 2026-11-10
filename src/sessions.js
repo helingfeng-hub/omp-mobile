@@ -143,10 +143,14 @@ export class SessionManager {
     for (const host of hosts) {
       if (host?.sessionId) bySession.set(host.sessionId, host);
     }
-    return this.sessionLog.catalog().map((entry) => {
+    return Promise.all(this.sessionLog.catalog().map(async (entry) => {
       const host = bySession.get(entry.id);
       const activeHost = host && host.relayConnected !== false ? host : null;
       const ended = sessionEnded(entry);
+      const file = this.sessionLog.fileFor(entry.id);
+      const inUse = file && typeof this.adapter.sessionInUse === "function"
+        ? await this.adapter.sessionInUse(file)
+        : false;
       return {
         name: `ws:${entry.id}`,
         id: entry.id,
@@ -159,13 +163,14 @@ export class SessionManager {
         host: activeHost
           ? publicHost({ ...activeHost, title: entry.title || activeHost.title })
           : null,
-        running: Boolean(activeHost) || !ended,
+        running: Boolean(activeHost) || inUse,
+        inUse,
         ended,
         canPrompt: false,
         canMessage: Boolean(activeHost && activeHost.access === "control"),
         readOnly: true,
       };
-    });
+    }));
   }
 
   get(name) {
